@@ -13,6 +13,7 @@ import { resolveOrgIdFromHeader, getClinicIdsForOrg } from "../utils/orgScope";
 import { buildInClause } from "../utils/clinicScope";
 import { resolveTimezoneForDoctor } from "../utils/timezone";
 import { availableTimes, isAvailableNow, nextFreeSlot } from "../utils/doctorAvailability";
+import { searchDoctors } from "../utils/doctorSearch";
 import { validateIdentityFieldPatterns } from "../config/countries";
 import { resolveCountryConfigForDoctor } from "../utils/orgScope";
 
@@ -890,6 +891,35 @@ router.get("/next-free-slot", async (req: Request, res: Response) => {
     res.json({ slot: { ...slot, doctor: toPublicDoctor(doctor, isAvailableNow(doctor, slot.timezone)) } });
   } catch (err) {
     console.error("Next free slot error:", err);
+    res.status(500).json({ error: "Internal server error." });
+  }
+});
+
+// ─── GET /api/doctors/find ──────────────────────────────────────────────────
+// Public endpoint — the patient app's doctor search. ?q= is whatever the
+// patient typed: a symptom ("leg pain"), body part, specialty ("ortho"), or a
+// doctor / clinic name. Scoped to the brand's approved doctors exactly like
+// GET / (X-Org-Slug, ?clinicId=). Returns the matching doctors, best first,
+// plus how the query was understood so the app can say so:
+//   interpreted.source   "name" | "specialty" | "keywords" | "ai" | "none"
+//   interpreted.specialties  the specialties it was mapped to
+//   interpreted.fallback "general" when that specialty has no doctor here and
+//                        General Physicians are shown instead; "none" when
+//                        nothing matched at all.
+// See utils/doctorSearch.ts.
+router.get("/find", async (req: Request, res: Response) => {
+  try {
+    const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 120) : "";
+    const doctors = await orgDoctors(req);
+    const { doctors: found, interpreted } = await searchDoctors(q, doctors, (d) => d.clinicName ?? "");
+    const timezoneOf = timezoneLookup();
+    const now = new Date();
+    const shaped = await Promise.all(
+      found.map(async (doc: any) => toPublicDoctor(doc, isAvailableNow(doc, await timezoneOf(doc), now))),
+    );
+    res.json({ doctors: shaped, interpreted });
+  } catch (err) {
+    console.error("Doctor find error:", err);
     res.status(500).json({ error: "Internal server error." });
   }
 });
