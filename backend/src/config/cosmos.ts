@@ -111,6 +111,12 @@ export const vaccinationBookingsContainer: Container = db.container("vaccination
 /** Support tickets — partition key: /patientId */
 export const supportContainer: Container = db.container("support");
 
+/** Saved call transcripts — partition key: /id (id === the appointment id).
+ *  Kept in their own documents, not on the appointment, because several writers
+ *  update the appointment within seconds of a call ending and a stale write
+ *  from any of them can silently erase a transcript stored there. */
+export const callTranscriptsContainer: Container = db.container("callTranscripts");
+
 /** Pre-visit question templates (admin-owned) — partition key: /id.
  *  The reason a patient gives when booking is matched to one of these to pick
  *  the questions on their pre-visit form. */
@@ -207,6 +213,7 @@ export async function initCosmosContainers(): Promise<void> {
     { id: "vaccinationBookings",    partitionKey: { paths: ["/patientId"] } },
     { id: "support",                partitionKey: { paths: ["/patientId"] } },
     { id: "previsitTemplates",      partitionKey: { paths: ["/id"] } },
+    { id: "callTranscripts",        partitionKey: { paths: ["/id"] } },
     { id: "reminders",              partitionKey: { paths: ["/patientId"] } },
     { id: "feedback",               partitionKey: { paths: ["/id"] } },
     { id: "notifications",          partitionKey: { paths: ["/patientId"] } },

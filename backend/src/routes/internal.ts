@@ -5,7 +5,9 @@ import {
   patientsContainer,
   doctorsContainer,
   notificationsContainer,
+  callTranscriptsContainer,
 } from "../config/cosmos";
+import { resolveProfileDisplay } from "../utils/profile";
 import { sendPushToUser } from "../utils/pushNotifications";
 import { autoExpireStaleAppointments } from "../utils/appointmentSweep";
 import { deepgramCodeForLanguage } from "../utils/languages";
@@ -193,8 +195,15 @@ router.get("/appointments/:id/language", async (req: Request, res: Response) => 
 });
 
 // POST /api/internal/appointments/:id/transcript
-// Called by the live-transcript agent worker once a call ends, with the full
-// buffered transcript for that consultation.
+// Called by the live-transcript agent worker with the transcript it has
+// buffered for that consultation — periodically during the call and again when
+// it ends. Each call carries the agent's whole buffer so far; lines are merged
+// into one saved document per appointment (de-duplicated), so a repeat, a late
+// retry, or an agent that restarted mid-call never loses or doubles lines.
+//
+// Saved in its own document (callTranscripts), NOT on the appointment: several
+// writers update the appointment within seconds of a call ending, and a stale
+// write from any of them used to erase a transcript stored there.
 router.post("/appointments/:id/transcript", async (req: Request, res: Response) => {
   const secret = process.env.INTERNAL_CRON_SECRET;
   if (!secret) {
@@ -213,17 +222,80 @@ router.post("/appointments/:id/transcript", async (req: Request, res: Response) 
   }
 
   try {
-    const { resource: apt } = await appointmentsContainer.item(req.params.id, req.params.id).read();
+    const id = req.params.id;
+    const { resource: apt } = await appointmentsContainer.item(id, id).read();
     if (!apt) {
       res.status(404).json({ error: "Appointment not found" });
       return;
     }
-    await appointmentsContainer.items.upsert({
-      ...apt,
-      transcript,
-      transcriptSavedAt: new Date().toISOString(),
-    });
-    res.json({ status: "OK" });
+
+    // The agent reports speakers as raw account ids. Turn them into names so
+    // the saved transcript is readable without any lookup.
+    const [{ resource: doctor }, { resource: patient }] = await Promise.all([
+      doctorsContainer.item(apt.doctorId, apt.doctorId).read().catch(() => ({ resource: undefined as any })),
+      patientsContainer.item(apt.patientId, apt.patientId).read().catch(() => ({ resource: undefined as any })),
+    ]);
+    const doctorLabel = "Dr. " + (doctor?.fullName ?? "Doctor");
+    const patientLabel = resolveProfileDisplay(patient, apt.familyMemberId ?? apt.patientId).fullName;
+    const nameFor = (identity: string) =>
+      identity === apt.doctorId ? doctorLabel : identity === apt.patientId ? patientLabel : "Other participant";
+    const roleFor = (identity: string) =>
+      identity === apt.doctorId ? "doctor" : identity === apt.patientId ? "patient" : "other";
+
+    const incoming = (transcript as any[])
+      .slice(0, 5000)
+      .map((l) => ({
+        speakerId: String(l?.speaker ?? "").slice(0, 80),
+        text: String(l?.text ?? "").trim().slice(0, 4000),
+        startedAt: String(l?.startedAt ?? ""),
+        endedAt: String(l?.endedAt ?? ""),
+      }))
+      .filter((l) => l.text && l.startedAt)
+      .map((l) => ({
+        speaker: nameFor(l.speakerId),
+        role: roleFor(l.speakerId),
+        speakerId: l.speakerId,
+        text: l.text,
+        startedAt: l.startedAt,
+        endedAt: l.endedAt,
+      }));
+    if (incoming.length === 0) {
+      res.json({ status: "OK", lines: 0 });
+      return;
+    }
+
+    // Merge with whatever is already saved, retrying if another save lands
+    // between our read and write.
+    const lineKey = (l: { speakerId: string; startedAt: string; text: string }) => l.speakerId + "|" + l.startedAt + "|" + l.text;
+    for (let attempt = 0; ; attempt++) {
+      const { resource: existing } = await callTranscriptsContainer.item(id, id).read().catch(() => ({ resource: undefined as any }));
+      const seen = new Set<string>(((existing?.lines ?? []) as any[]).map(lineKey));
+      const merged = [...(existing?.lines ?? []), ...incoming.filter((l) => !seen.has(lineKey(l)))]
+        .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+      const doc = {
+        id,
+        appointmentId: id,
+        patientId: apt.patientId,
+        doctorId: apt.doctorId,
+        lines: merged,
+        lineCount: merged.length,
+        createdAt: existing?.createdAt ?? new Date().toISOString(),
+        savedAt: new Date().toISOString(),
+      };
+      try {
+        if (existing) {
+          await callTranscriptsContainer.item(id, id).replace(doc, { accessCondition: { type: "IfMatch", condition: existing._etag } });
+        } else {
+          await callTranscriptsContainer.items.create(doc);
+        }
+        res.json({ status: "OK", lines: merged.length });
+        return;
+      } catch (err: any) {
+        // 412: someone else saved first. 409: someone created it first. Re-read and merge again.
+        if ((err.code === 412 || err.code === 409) && attempt < 5) continue;
+        throw err;
+      }
+    }
   } catch (err) {
     console.error("[appointments/:id/transcript] failed:", err);
     res.status(500).json({ error: "Internal server error" });

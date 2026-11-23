@@ -154,18 +154,30 @@ async function fetchLanguages(appointmentId: string): Promise<CallLanguages> {
   }
 }
 
-async function saveTranscript(appointmentId: string, transcript: TranscriptLine[]): Promise<void> {
-  if (transcript.length === 0) return;
-  try {
-    const res = await fetch(`${BACKEND_URL}/api/internal/appointments/${appointmentId}/transcript`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-internal-secret": INTERNAL_SECRET! },
-      body: JSON.stringify({ transcript }),
-    });
-    if (!res.ok) console.error(`[transcript-agent] Save failed for ${appointmentId}: HTTP ${res.status}`);
-  } catch (err) {
-    console.error(`[transcript-agent] Failed to save transcript for ${appointmentId}:`, err);
+// Sends the whole buffer so far. The backend merges and de-duplicates, so
+// sending it repeatedly (checkpoints, then the final save) is safe. Retried a
+// few times because the final save happens once, at the moment the call ends,
+// and a single network blip must not lose the whole consultation.
+async function saveTranscript(appointmentId: string, transcript: TranscriptLine[]): Promise<boolean> {
+  if (transcript.length === 0) return true;
+  const attempts = 4;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/internal/appointments/${appointmentId}/transcript`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-internal-secret": INTERNAL_SECRET! },
+        body: JSON.stringify({ transcript }),
+      });
+      if (res.ok) return true;
+      console.error(`[transcript-agent] Save failed for ${appointmentId}: HTTP ${res.status} (attempt ${attempt}/${attempts})`);
+      // 4xx (bad secret, unknown appointment) won't fix itself on retry.
+      if (res.status >= 400 && res.status < 500) return false;
+    } catch (err) {
+      console.error(`[transcript-agent] Failed to save transcript for ${appointmentId} (attempt ${attempt}/${attempts}):`, err);
+    }
+    if (attempt < attempts) await new Promise((r) => setTimeout(r, 1000 * 2 ** (attempt - 1)));
   }
+  return false;
 }
 
 export default defineAgent({
@@ -420,9 +432,21 @@ export default defineAgent({
       }
     }
 
+    // Checkpoint while the call is running, so an agent restart or crash
+    // mid-call loses at most the last interval instead of the whole transcript.
+    const CHECKPOINT_MS = 45_000;
+    let lastSavedCount = 0;
+    const checkpoint = setInterval(async () => {
+      if (transcript.length === lastSavedCount) return;
+      const count = transcript.length;
+      if (await saveTranscript(appointmentId, transcript.slice(0, count))) lastSavedCount = count;
+    }, CHECKPOINT_MS);
+
     room.on(RoomEvent.Disconnected, async () => {
+      clearInterval(checkpoint);
       console.log(`[transcript-agent] Room ${appointmentId} ended — saving ${transcript.length} line(s).`);
-      await saveTranscript(appointmentId, transcript);
+      const ok = await saveTranscript(appointmentId, transcript);
+      if (!ok) console.error(`[transcript-agent] FINAL SAVE FAILED for ${appointmentId} — ${transcript.length} line(s) not stored.`);
     });
   },
 });

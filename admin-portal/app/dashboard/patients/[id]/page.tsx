@@ -498,6 +498,9 @@ export default function PatientProfilePage({ params }: { params: Promise<{ id: s
                       ) : (
                         <p className="text-[12px] font-medium text-slate-400">No recording available.</p>
                       )}
+                      {!recordingLoading && transcript.length === 0 && (
+                        <p className="text-[12px] font-medium text-slate-400">No transcript available.</p>
+                      )}
                       {transcript.length > 0 && (
                         <>
                           <span
@@ -510,6 +513,11 @@ export default function PatientProfilePage({ params }: { params: Promise<{ id: s
                             <div className="max-h-56 overflow-y-auto flex flex-col gap-1.5 bg-slate-50 rounded-lg p-3 border border-slate-100">
                               {transcript.map((line, i) => (
                                 <p key={i} className="text-[12px] leading-snug">
+                                  {line.startedAt && !isNaN(new Date(line.startedAt).getTime()) && (
+                                    <span className="text-slate-400 mr-1.5 tabular-nums">
+                                      {new Date(line.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+                                    </span>
+                                  )}
                                   <span className="font-semibold text-slate-800">{line.speaker}: </span>
                                   <span className="text-slate-500">{line.text}</span>
                                 </p>
