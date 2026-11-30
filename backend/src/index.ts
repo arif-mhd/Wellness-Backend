@@ -71,6 +71,8 @@ import adminFaqRouter from "./routes/adminFaq";
 import otpRouter from "./routes/otp";
 import familyIdVerificationRouter from "./routes/familyIdVerification";
 import sosRouter from "./routes/sos";
+import emergencyAccessRouter from "./routes/emergencyAccess";
+import emergencyContactRouter from "./routes/emergencyContact";
 import messagesRouter from "./routes/messages";
 import clinicMessagesRouter from "./routes/clinicMessages";
 import servicesRouter from "./routes/services";
@@ -230,6 +232,8 @@ app.use("/api/otp",      otpRouter);
 // Family member Emirates ID check + OTP (mock — OTP printed to this terminal)
 app.use("/api/family-id-verification", familyIdVerificationRouter);
 app.use("/api/sos", sosRouter);
+app.use("/api/emergency-access", emergencyAccessRouter);
+app.use("/api/emergency-contact", emergencyContactRouter);
 app.use("/api/messages", messagesRouter);
 app.use("/api/clinic-messages", clinicMessagesRouter);
 app.use("/api/services", servicesRouter);
