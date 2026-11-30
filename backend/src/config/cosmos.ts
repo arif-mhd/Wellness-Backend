@@ -158,6 +158,14 @@ export const sosChecksContainer: Container = db.container("sosChecks");
  *  Partition key: /id, same low-cardinality-log convention as feedback/articles. */
 export const emergencyAccessRequestsContainer: Container = db.container("emergencyAccessRequests");
 
+/** Family-member Emirates ID verification records — partition key: /userId.
+ *  One short-lived doc per (user, Emirates ID): what was read from the ID, the
+ *  OTP's hash/attempt counter/resend cooldown, and whether it has been verified
+ *  or claimed by a family-member save. Lives in Cosmos (not server memory) so
+ *  it survives restarts and is shared by every Cloud Run instance. Expires via
+ *  the container's 30-minute TTL. See services/eidVerification. */
+export const eidVerificationsContainer: Container = db.container("eidVerifications");
+
 /** Admin notifications — partition key: /id (synced from real platform events, read-state tracked here) */
 export const adminNotificationsContainer: Container = db.container("adminNotifications");
 
@@ -237,6 +245,7 @@ export async function initCosmosContainers(): Promise<void> {
     { id: "adminNotifications",     partitionKey: { paths: ["/id"] } },
     { id: "articles",               partitionKey: { paths: ["/id"] } },
     { id: "otpCodes",               partitionKey: { paths: ["/email"] }, defaultTtl: 600 },
+    { id: "eidVerifications",       partitionKey: { paths: ["/userId"] }, defaultTtl: 1800 },
     { id: "feeChangeRequests",      partitionKey: { paths: ["/orgId"] } },
     { id: "withdrawalRequests",     partitionKey: { paths: ["/orgId"] } },
     { id: "pushTokens",             partitionKey: { paths: ["/userId"] } },

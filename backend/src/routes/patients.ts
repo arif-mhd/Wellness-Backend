@@ -14,12 +14,7 @@ import { uploadBlob, deleteBlob, generateSasUrl } from "../config/blob";
 import { SessionRequest } from "supertokens-node/framework/express";
 import { getAllProfiles } from "../utils/profile";
 import { v4 as uuidv4 } from "uuid";
-import {
-  isFamilyIdVerificationEnabled,
-  normalizeEmiratesId,
-  checkFamilyIdVerification,
-  consumeFamilyIdVerification,
-} from "./familyIdVerification";
+import { normalizeEmiratesId, gateFamilyEmiratesId } from "../services/eidVerification/service";
 
 // Additional family members allowed per account (5 profiles total including
 // the account holder). Mirrored client-side in services/profileService.ts —
@@ -703,25 +698,28 @@ router.post("/family", requireRole("patient"), async (req: SessionRequest, res: 
     }
 
     // A member saved with an Emirates ID must have had that ID verified
-    // (read + OTP for adults) via /api/family-id-verification. The DOB read
-    // from the card wins over the form's, so the age that decided whether an
-    // OTP was needed is the one that's stored.
-    let verifiedId: string | null = null;
-    if (isFamilyIdVerificationEnabled() && typeof memberFields.emiratesId === "string" && memberFields.emiratesId.trim()) {
-      const check = checkFamilyIdVerification(userId, eidVerificationId, memberFields.emiratesId);
-      if (!check.ok) {
-        res.status(400).json({ error: check.error });
+    // (read + OTP for adults) via /api/family-id-verification, by THIS user,
+    // for THIS exact ID. The gate refuses otherwise — including when
+    // verification isn't available at all (503), rather than quietly saving an
+    // unverified ID. The DOB read from the card wins over the form's, so the age
+    // that decided whether an OTP was needed is the one that's stored. The
+    // verification is claimed atomically and single-use: two simultaneous saves
+    // can't both use it, and the same ID can't be added to two members.
+    let gate: Awaited<ReturnType<typeof gateFamilyEmiratesId>> | null = null;
+    if (typeof memberFields.emiratesId === "string" && memberFields.emiratesId.trim()) {
+      gate = await gateFamilyEmiratesId({
+        userId,
+        verificationId: eidVerificationId,
+        emiratesId: memberFields.emiratesId,
+        existingMembers: currentMembers,
+      });
+      if (!gate.ok) {
+        res.status(gate.status).json({ error: gate.error });
         return;
       }
-      verifiedId = check.record.id;
-      memberFields.emiratesId = check.record.emiratesId;
-      memberFields.dob = check.record.dob;
-      memberFields.emiratesIdVerification = {
-        verifiedAt: new Date().toISOString(),
-        method: "mock",
-        isAdult: check.record.isAdult,
-        otpVerified: check.record.isAdult,
-      };
+      memberFields.emiratesId = gate.data.emiratesId;
+      memberFields.dob = gate.data.dob;
+      memberFields.emiratesIdVerification = gate.data.verification;
     }
 
     // uuidv4 rather than a timestamp — Date.now() has only millisecond
@@ -729,8 +727,15 @@ router.post("/family", requireRole("patient"), async (req: SessionRequest, res: 
     // double-tapped submit button) could otherwise collide on the same id.
     const member = { ...memberFields, id: uuidv4(), ...(idempotencyKey ? { idempotencyKey } : {}) };
     const familyMembers = [...currentMembers, member];
-    await patientsContainer.items.upsert({ ...existing, familyMembers, updatedAt: new Date().toISOString() });
-    if (verifiedId) consumeFamilyIdVerification(verifiedId);
+    try {
+      await patientsContainer.items.upsert({ ...existing, familyMembers, updatedAt: new Date().toISOString() });
+    } catch (saveErr) {
+      // The save failed: hand the verification back so the user can retry
+      // without verifying again.
+      if (gate?.ok) await gate.data.abort().catch(() => undefined);
+      throw saveErr;
+    }
+    if (gate?.ok) await gate.data.commit().catch(() => undefined);
     res.json({ member });
   } catch (err) {
     console.error("Add family member error:", err);
@@ -780,31 +785,31 @@ router.put("/family/:memberId", requireRole("patient"), async (req: SessionReque
         typeof v === "string" ? normalizeEmiratesId(v) ?? v.trim() : "";
       return norm(a) === norm(b);
     };
-    let verifiedId: string | null = null;
+    let gate: Awaited<ReturnType<typeof gateFamilyEmiratesId>> | null = null;
     let clearVerification = false;
-    if (isFamilyIdVerificationEnabled()) {
-      const idProvided = Object.prototype.hasOwnProperty.call(updateFields, "emiratesId");
-      const newId = typeof updateFields.emiratesId === "string" ? updateFields.emiratesId.trim() : "";
-      if (idProvided && !newId) {
-        clearVerification = true;
-      } else if (idProvided && !sameId(newId, current?.emiratesId)) {
-        const check = checkFamilyIdVerification(userId, eidVerificationId, newId);
-        if (!check.ok) {
-          res.status(400).json({ error: check.error });
-          return;
-        }
-        verifiedId = check.record.id;
-        updateFields.emiratesId = check.record.emiratesId;
-        updateFields.dob = check.record.dob;
-        updateFields.emiratesIdVerification = {
-          verifiedAt: new Date().toISOString(),
-          method: "mock",
-          isAdult: check.record.isAdult,
-          otpVerified: check.record.isAdult,
-        };
-      } else if (current?.emiratesIdVerification) {
-        delete updateFields.dob;
+    const idProvided = Object.prototype.hasOwnProperty.call(updateFields, "emiratesId");
+    const newId = typeof updateFields.emiratesId === "string" ? updateFields.emiratesId.trim() : "";
+    if (idProvided && !newId) {
+      clearVerification = true;
+    } else if (idProvided && !sameId(newId, current?.emiratesId)) {
+      // A new or changed ID goes through the same gate as adding a member
+      // (including a 503 while verification isn't available).
+      gate = await gateFamilyEmiratesId({
+        userId,
+        verificationId: eidVerificationId,
+        emiratesId: newId,
+        existingMembers: currentMembers,
+        excludeMemberId: memberId,
+      });
+      if (!gate.ok) {
+        res.status(gate.status).json({ error: gate.error });
+        return;
       }
+      updateFields.emiratesId = gate.data.emiratesId;
+      updateFields.dob = gate.data.dob;
+      updateFields.emiratesIdVerification = gate.data.verification;
+    } else if (current?.emiratesIdVerification) {
+      delete updateFields.dob;
     }
 
     const familyMembers = currentMembers.map((m: any) => {
@@ -813,8 +818,13 @@ router.put("/family/:memberId", requireRole("patient"), async (req: SessionReque
       if (clearVerification) delete next.emiratesIdVerification;
       return next;
     });
-    await patientsContainer.items.upsert({ ...existing, familyMembers, updatedAt: new Date().toISOString() });
-    if (verifiedId) consumeFamilyIdVerification(verifiedId);
+    try {
+      await patientsContainer.items.upsert({ ...existing, familyMembers, updatedAt: new Date().toISOString() });
+    } catch (saveErr) {
+      if (gate?.ok) await gate.data.abort().catch(() => undefined);
+      throw saveErr;
+    }
+    if (gate?.ok) await gate.data.commit().catch(() => undefined);
     res.json({ status: "OK" });
   } catch (err) {
     console.error("Update family member error:", err);
