@@ -4,26 +4,7 @@ import { useState, useRef } from "react";
 import DoctorLoginButton from "@/components/DoctorLoginButton";
 import { useBranding, useIdentityFields } from "@/components/BrandingContext";
 import { apiFetch } from "@/lib/apiFetch";
-
-interface ExtractedLicense {
-  isLicenseDocument: boolean;
-  licenseNumber: string | null;
-  secondaryLicense: string | null;
-  clinicName: string | null;
-  address: string | null;
-  region: string | null;
-  issuingAuthority: string | null;
-  issueDate: string | null;
-  expiryDate: string | null;
-  ownerNames: string[];
-  specialties: string[];
-  verificationUrl: string | null;
-  /** Whole days until expiry (negative = already expired), from the server. */
-  daysUntilExpiry: number | null;
-}
-
-/** Warn when the licence runs out within this many days. */
-const EXPIRY_WARNING_DAYS = 30;
+import { ExtractedLicense, EXPIRY_WARNING_DAYS, daysUntilDate, licenseDetailsForSave } from "@/lib/clinicLicense";
 
 interface ClinicCompanyInfoFormProps {
   onSubmit: (data: any) => void;
@@ -45,6 +26,15 @@ interface ClinicCompanyInfoFormProps {
   initialBio?: string;
   /** Require a licence document upload before continuing (default true). */
   requireLicenseFile?: boolean;
+  /** The clinic already uploaded its licence at sign-up: the number fields are
+   *  prefilled from it, so the document isn't asked for again (it can still be
+   *  replaced). */
+  licenseOnFile?: boolean;
+  /** What was read from the licence already on file (or uploaded earlier in
+   *  this wizard), so going back and forth doesn't lose it. */
+  initialLicenseDetails?: ExtractedLicense | null;
+  /** A licence file picked earlier in this wizard, kept across Back/Continue. */
+  initialLicenseFile?: File | null;
 }
 
 const inputCls =
@@ -76,6 +66,7 @@ export default function ClinicCompanyInfoForm({
   onSubmit, onGoBack, branchName, onBranchNameChange, heading,
   initialLicenseNumber = "", initialDohLicense = "", initialAddress = "",
   initialPaymentSettings = "", initialBio = "", requireLicenseFile = true,
+  licenseOnFile = false, initialLicenseDetails = null, initialLicenseFile = null,
 }: ClinicCompanyInfoFormProps) {
   const [licenseNumber, setLicenseNumber] = useState(initialLicenseNumber);
   // "DOH License" is a UAE regulator; India's equivalent is the Clinical
@@ -97,10 +88,14 @@ export default function ClinicCompanyInfoForm({
 
   // License document → auto-read and prefill License Number / regulator
   // license / Address. The clinic can still edit every field afterwards.
-  const [licenseFile, setLicenseFile] = useState<File | null>(null);
+  const [licenseFile, setLicenseFile] = useState<File | null>(initialLicenseFile);
   const [licenseReading, setLicenseReading] = useState(false);
   const [licenseReadError, setLicenseReadError] = useState("");
-  const [licenseExtracted, setLicenseExtracted] = useState<ExtractedLicense | null>(null);
+  const [licenseExtracted, setLicenseExtracted] = useState<ExtractedLicense | null>(
+    initialLicenseDetails
+      ? { ...initialLicenseDetails, daysUntilExpiry: daysUntilDate(initialLicenseDetails.expiryDate) }
+      : null
+  );
   const [autoFilled, setAutoFilled] = useState<string[]>([]);
 
   const addressProofRef = useRef<HTMLInputElement>(null);
@@ -184,7 +179,7 @@ export default function ClinicCompanyInfoForm({
     e.preventDefault();
 
     if (onBranchNameChange && !branchName?.trim()) { setFormError("Branch Name is required."); return; }
-    if (requireLicenseFile && !licenseFile) { setFormError("Please upload the clinic's licence document."); return; }
+    if (requireLicenseFile && !licenseOnFile && !licenseFile) { setFormError("Please upload the clinic's licence document."); return; }
     if (licenseReading) { setFormError("Please wait — we're still reading your licence."); return; }
     if (licenseExpired) { setFormError(`This licence expired on ${licenseExtracted?.expiryDate}. Please upload a current licence.`); return; }
     if (!licenseNumber.trim()) { setFormError("License Number is required."); return; }
@@ -198,9 +193,7 @@ export default function ClinicCompanyInfoForm({
       dohLicense,
       licenseFile,
       // What was read from the licence — stored for the admin's review.
-      licenseDetails: licenseExtracted
-        ? (({ daysUntilExpiry: _days, ...details }: ExtractedLicense) => details)(licenseExtracted)
-        : null,
+      licenseDetails: licenseDetailsForSave(licenseExtracted),
       address,
       addressProofFile,
       paymentSettings,
@@ -242,7 +235,7 @@ export default function ClinicCompanyInfoForm({
 
         {/* License upload — auto-reads the details below */}
         <div className="space-y-2">
-          <div className="text-[0.68rem] text-gray-400 font-light ml-1">Upload License{requireLicenseFile ? "*" : ""}</div>
+          <div className="text-[0.68rem] text-gray-400 font-light ml-1">{licenseOnFile ? "License" : "Upload License"}{requireLicenseFile && !licenseOnFile ? "*" : ""}</div>
           <div
             onClick={() => !licenseReading && licenseFileRef.current?.click()}
             className={`border-2 border-dashed border-[#C5D3FF] bg-[#F4F7FF]/50 rounded-2xl px-5 py-4 flex items-center gap-3 transition-colors ${licenseReading ? "cursor-wait opacity-80" : "cursor-pointer hover:bg-[#EBEEFF]"}`}
@@ -257,10 +250,18 @@ export default function ClinicCompanyInfoForm({
             )}
             <div className="flex flex-col min-w-0">
               <span className="text-sm font-semibold text-[#5476FC] truncate">
-                {licenseReading ? "Reading license…" : licenseFile ? licenseFile.name : "Upload clinic license"}
+                {licenseReading
+                  ? "Reading license…"
+                  : licenseFile
+                    ? licenseFile.name
+                    : licenseOnFile
+                      ? "License uploaded at sign-up"
+                      : "Upload clinic license"}
               </span>
               <span className="text-[0.68rem] text-gray-400 font-light">
-                PDF, JPG or PNG — we&apos;ll fill in the license details for you.
+                {licenseOnFile && !licenseFile
+                  ? "Click to replace it with a different file."
+                  : "PDF, JPG or PNG — we'll fill in the license details for you."}
               </span>
             </div>
           </div>

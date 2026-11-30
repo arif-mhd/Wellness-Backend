@@ -208,6 +208,8 @@ export default function CompleteBranchSetupPage({ params }: { params: Promise<{ 
             initialLicenseNumber={companyInfo?.licenseNumber ?? branch?.licenseNumber ?? ""}
             initialDohLicense={companyInfo?.dohLicense ?? branch?.dohLicense ?? ""}
             initialAddress={companyInfo?.address ?? branch?.address ?? ""}
+            initialLicenseDetails={companyInfo?.licenseDetails ?? null}
+            initialLicenseFile={companyInfo?.licenseFile ?? null}
             initialPaymentSettings={companyInfo?.paymentSettings ?? ""}
             initialBio={companyInfo?.bio ?? ""}
             onSubmit={handleCompanyInfoSubmit}

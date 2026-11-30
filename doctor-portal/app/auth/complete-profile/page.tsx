@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Image from "next/image";
 import { apiFetch } from "@/lib/apiFetch";
@@ -117,6 +117,27 @@ function CompleteProfileContent() {
   // this, whether or not they go on to add more branches.
   const [mainCompanyInfo, setMainCompanyInfo] = useState<any>(null);
   const [mainAvailabilityInfo, setMainAvailabilityInfo] = useState<any>(null);
+
+  // The clinic's licence was uploaded in the first sign-up step and stored on
+  // its record — load it so the main branch's Company Info step is prefilled
+  // from it instead of asking for the licence again.
+  const [savedClinic, setSavedClinic] = useState<any>(null);
+  const [savedClinicLoaded, setSavedClinicLoaded] = useState(false);
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await apiFetch("/api/clinics/me");
+        if (res.ok) setSavedClinic((await res.json()).clinic ?? null);
+      } catch { /* the form simply asks for the licence instead */ }
+      finally { setSavedClinicLoaded(true); }
+    })();
+  }, []);
+
+  // Details read from the main branch's licence: whatever was read in this
+  // wizard if a new file was picked, otherwise what sign-up stored.
+  const mainLicenseDetails = mainCompanyInfo?.licenseFile
+    ? (mainCompanyInfo.licenseDetails ?? null)
+    : (mainCompanyInfo?.licenseDetails ?? savedClinic?.licenseDetails ?? null);
 
   const ownerPayloadFields = () => ({
     fullName:             ownerInfo?.fullName || null,
@@ -437,6 +458,8 @@ function CompleteProfileContent() {
                   initialLicenseNumber={branchDrafts[branchIndex]?.licenseNumber}
                   initialDohLicense={branchDrafts[branchIndex]?.dohLicense}
                   initialAddress={branchDrafts[branchIndex]?.address}
+                  initialLicenseDetails={branchDrafts[branchIndex]?.licenseDetails ?? null}
+                  initialLicenseFile={branchDrafts[branchIndex]?.licenseFile ?? null}
                   initialPaymentSettings={branchDrafts[branchIndex]?.paymentSettings}
                   initialBio={branchDrafts[branchIndex]?.bio}
                   onSubmit={handleCompanyInfoSubmit}
@@ -447,10 +470,14 @@ function CompleteProfileContent() {
                 />
               ) : (
                 <ClinicCompanyInfoForm
-                  key="ci-single"
-                  initialLicenseNumber={mainCompanyInfo?.licenseNumber}
-                  initialDohLicense={mainCompanyInfo?.dohLicense}
-                  initialAddress={mainCompanyInfo?.address}
+                  // Remount once the stored licence has loaded so it prefills.
+                  key={`ci-single-${savedClinicLoaded ? "loaded" : "pending"}`}
+                  initialLicenseNumber={mainCompanyInfo?.licenseNumber ?? savedClinic?.licenseNumber ?? ""}
+                  initialDohLicense={mainCompanyInfo?.dohLicense ?? savedClinic?.dohLicense ?? ""}
+                  initialAddress={mainCompanyInfo?.address ?? savedClinic?.licenseDetails?.address ?? ""}
+                  licenseOnFile={!!savedClinic?.licenseFileUrl}
+                  initialLicenseDetails={mainLicenseDetails}
+                  initialLicenseFile={mainCompanyInfo?.licenseFile ?? null}
                   initialPaymentSettings={mainCompanyInfo?.paymentSettings}
                   initialBio={mainCompanyInfo?.bio}
                   onSubmit={handleCompanyInfoSubmit}

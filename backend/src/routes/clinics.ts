@@ -1,4 +1,5 @@
 import { Router, Request, Response } from "express";
+import rateLimit from "express-rate-limit";
 import EmailPassword from "supertokens-node/recipe/emailpassword";
 import UserRoles from "supertokens-node/recipe/userroles";
 import { clinicsContainer, otpCodesContainer, doctorsContainer, appointmentsContainer, patientsContainer, feedbackContainer, queryDocuments } from "../config/cosmos";
@@ -12,7 +13,7 @@ import { resolveOrgIdForRegistration, resolveOrgIdFromHeader, getCountryConfigFo
 import { validateIdentityFieldPatterns } from "../config/countries";
 import { getClinicAppointmentsData } from "./clinicAppointments";
 import { getClinicFeedbackData } from "./clinicFeedback";
-import { LICENSE_MIME, extractLicense, LicenseReadError, daysUntil, licenseFieldsFor, expiredLicenseError } from "../utils/clinicLicense";
+import { LICENSE_MIME, extractLicense, LicenseReadError, daysUntil, licenseFieldsFor, expiredLicenseError, sanitizeLicenseDetails } from "../utils/clinicLicense";
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -70,36 +71,112 @@ router.post(
 // Multipart: field "license" (PDF / JPG / PNG), optional "secondaryLabel"
 // (the country's regulator license name, e.g. "DOH License" or "Clinical
 // Establishment License"). Reads the uploaded license document with Gemini and
-// returns the details it could find so the Company Info form can prefill them.
-// Nothing is stored here — the form uploads the file via /upload and sends
-// these details back with the profile, where an admin reviews them.
+// returns the details it could find so the form can prefill them. Nothing is
+// stored here — the details travel back with registration / the profile, where
+// an admin reviews them.
+//
+// The logged-in route serves the Company Info step (e.g. extra branches). The
+// public one (/extract-license-public) serves the FIRST step of clinic sign-up,
+// before an account exists, so it has no session to lean on — it is rate
+// limited instead, because every call spends Gemini quota.
+async function extractLicenseHandler(req: Request, res: Response) {
+  const file = req.file;
+  if (!file) {
+    res.status(400).json({ error: "Please upload a license document." });
+    return;
+  }
+  if (!LICENSE_MIME.has(file.mimetype)) {
+    res.status(400).json({ error: "License must be a PDF, JPG or PNG file." });
+    return;
+  }
+
+  const secondaryLabel = typeof req.body?.secondaryLabel === "string" && req.body.secondaryLabel.trim()
+    ? req.body.secondaryLabel.trim().slice(0, 80)
+    : "DOH / health-authority facility license";
+
+  try {
+    const extracted = await extractLicense(file.buffer, file.mimetype, secondaryLabel);
+    const days = extracted.expiryDate ? daysUntil(extracted.expiryDate) : null;
+    res.json({ ...extracted, daysUntilExpiry: days });
+  } catch (err: any) {
+    if (err instanceof LicenseReadError) { res.status(err.status).json({ error: err.message }); return; }
+    console.error("[extract-license] error:", err);
+    res.status(500).json({ error: "Couldn't read the license. Please fill in the details manually." });
+  }
+}
+
 router.post(
   "/extract-license",
   requireRole("clinic_pending", "clinic"),
   upload.single("license"),
-  async (req: SessionRequest, res: Response) => {
-    const file = req.file;
-    if (!file) {
-      res.status(400).json({ error: "Please upload a license document." });
-      return;
-    }
-    if (!LICENSE_MIME.has(file.mimetype)) {
-      res.status(400).json({ error: "License must be a PDF, JPG or PNG file." });
-      return;
-    }
+  extractLicenseHandler
+);
 
-    const secondaryLabel = typeof req.body?.secondaryLabel === "string" && req.body.secondaryLabel.trim()
-      ? req.body.secondaryLabel.trim().slice(0, 80)
-      : "DOH / health-authority facility license";
+// Per-client cap plus a global backstop. Behind a proxy without "trust proxy"
+// req.ip is the proxy's address, so the client key prefers the first
+// X-Forwarded-For hop. That header is spoofable, which is why the global cap
+// exists: it bounds total Gemini spend whatever a client sends.
+const limitMessage = { error: "Too many licence uploads right now. Please wait a while and try again, or contact support." };
+const clientKey = (req: Request) => {
+  const fwd = req.headers["x-forwarded-for"];
+  const first = (Array.isArray(fwd) ? fwd[0] : fwd)?.split(",")[0]?.trim();
+  return first || req.ip || "unknown";
+};
+const publicExtractPerClient = rateLimit({
+  windowMs: 60 * 60_000, limit: 20, keyGenerator: clientKey,
+  standardHeaders: true, legacyHeaders: false, validate: false, message: limitMessage,
+});
+const publicExtractGlobal = rateLimit({
+  windowMs: 60 * 60_000, limit: 400, keyGenerator: () => "all",
+  standardHeaders: false, legacyHeaders: false, validate: false, message: limitMessage,
+});
+
+// Limiters run before multer so a throttled request never buffers its upload.
+router.post(
+  "/extract-license-public",
+  publicExtractGlobal,
+  publicExtractPerClient,
+  upload.single("license"),
+  extractLicenseHandler
+);
+
+// ─── POST /api/clinics/license-file ──────────────────────────────────────────
+// Multipart: field "license". Attaches the licence document uploaded in the
+// first sign-up step to the new clinic once its account exists (the file can't
+// be stored earlier — there was no account to store it under). Only allowed
+// while no licence file is on record: later replacements go through the
+// profile save, which also replaces the details read from the file, so file
+// and details can't drift apart.
+router.post(
+  "/license-file",
+  requireRole("clinic_pending", "clinic"),
+  upload.single("license"),
+  async (req: SessionRequest, res: Response) => {
+    const clinicId = req.session!.getUserId();
+    const file = req.file;
+    if (!file) { res.status(400).json({ error: "Please upload a license document." }); return; }
+    if (!LICENSE_MIME.has(file.mimetype)) { res.status(400).json({ error: "License must be a PDF, JPG or PNG file." }); return; }
 
     try {
-      const extracted = await extractLicense(file.buffer, file.mimetype, secondaryLabel);
-      const days = extracted.expiryDate ? daysUntil(extracted.expiryDate) : null;
-      res.json({ ...extracted, daysUntilExpiry: days });
-    } catch (err: any) {
-      if (err instanceof LicenseReadError) { res.status(err.status).json({ error: err.message }); return; }
-      console.error("[extract-license] error:", err);
-      res.status(500).json({ error: "Couldn't read the license. Please fill in the details manually." });
+      const { resource: clinic } = await clinicsContainer.item(clinicId, clinicId).read();
+      if (!clinic) { res.status(404).json({ error: "Clinic not found." }); return; }
+      if (clinic.licenseFileUrl) { res.status(409).json({ error: "A licence document is already on file." }); return; }
+
+      const ext = ({ "image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf" } as Record<string, string>)[file.mimetype] ?? "bin";
+      const blobPath = `clinics/${clinicId}/license.${ext}`;
+      await uploadBlob(blobPath, file.buffer, file.mimetype);
+      const licenseFileUrl = generateSasUrl(blobPath);
+
+      await clinicsContainer.items.upsert({
+        ...clinic,
+        // Keep the details registration stored for this same document.
+        ...licenseFieldsFor(clinic, { licenseFileUrl, licenseDetails: clinic.licenseDetails ?? undefined }),
+        updatedAt: new Date().toISOString(),
+      });
+      res.json({ status: "OK", licenseFileUrl });
+    } catch (err) {
+      console.error("Clinic licence file error:", err);
+      res.status(500).json({ error: "File upload failed." });
     }
   }
 );
@@ -174,6 +251,10 @@ router.post("/register", async (req: Request, res: Response) => {
     gender,
     emiratesIdOrPassport,
     identityDocuments,
+    // From the licence read in the first sign-up step
+    licenseNumber,
+    dohLicense,
+    licenseDetails,
   } = req.body;
 
   if (!email || !password || !clinicName || !phone) {
@@ -182,6 +263,15 @@ router.post("/register", async (req: Request, res: Response) => {
     });
     return;
   }
+
+  // Checked before the SuperTokens account is created so a bad licence never
+  // leaves an orphaned account behind.
+  const expiredError = expiredLicenseError(licenseDetails);
+  if (expiredError) {
+    res.status(400).json({ error: expiredError });
+    return;
+  }
+  const cleanLicenseNo = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 64) : null);
 
   try {
     // ── 0. Confirm OTP was verified for this email ────────────────────────
@@ -265,10 +355,15 @@ router.post("/register", async (req: Request, res: Response) => {
       languages: null,
       otherInfo: [],
       insurances: [],
-      licenseNumber: null,
+      // Licence read in the first sign-up step (the file itself is attached
+      // right after sign-in via POST /license-file). Never verified here —
+      // only an admin marks a licence verified.
+      licenseNumber: cleanLicenseNo(licenseNumber),
       licenseVerified: false,
-      dohLicense: null,
+      dohLicense: cleanLicenseNo(dohLicense),
       dohLicenseVerified: false,
+      licenseDetails: sanitizeLicenseDetails(licenseDetails),
+      licenseFileUrl: null,
       address: null,
       addressProofFileUrl: null,
       addressProofVerified: false,

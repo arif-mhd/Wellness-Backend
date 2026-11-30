@@ -8,17 +8,37 @@ import { signOut } from "supertokens-web-js/recipe/session";
 import STGeneralError from "supertokens-web-js/utils/error";
 import logoImg from "@/assets/images/wellness_logo.png";
 import { useBranding } from "@/components/BrandingContext";
+import { apiFetch } from "@/lib/apiFetch";
+import { ExtractedLicense, daysUntilDate, licenseDetailsForSave } from "@/lib/clinicLicense";
 
 // Import modular step components
+import StepLicense from "@/components/auth/StepLicense";
 import Step1VerifyContact from "@/components/auth/Step1VerifyContact";
 import Step2OTPVerify from "@/components/auth/Step2OTPVerify";
 import Step3BasicDetails from "@/components/auth/Step3BasicDetails";
 import Step4CreatePassword from "@/components/auth/Step4CreatePassword";
 import Step5Success from "@/components/auth/Step5Success";
 
+// The licence comes first: it is read and its details prefill the rest of the
+// sign-up, then the clinic proves its contact (email + OTP) and sets a password.
+const STEP_LICENSE = 1;
+const STEP_CONTACT = 2;
+const STEP_OTP = 3;
+const STEP_DETAILS = 4;
+const STEP_PASSWORD = 5;
+const STEP_DONE = 6;
+
+const TABS = [
+  { n: STEP_LICENSE, label: "Upload Licence" },
+  { n: STEP_CONTACT, label: "Verify Email/Phone" },
+  { n: STEP_OTP, label: "OTP Verification" },
+  { n: STEP_DETAILS, label: "Basic Details" },
+  { n: STEP_PASSWORD, label: "Create Password" },
+];
+
 export default function SignupPage() {
   const branding = useBranding();
-  const [step, setStep] = useState(1);
+  const [step, setStep] = useState(STEP_LICENSE);
   const [emailOrPhone, setEmailOrPhone] = useState("");
   const [otp1, setOtp1] = useState("");
   const [otp2, setOtp2] = useState("");
@@ -27,7 +47,14 @@ export default function SignupPage() {
   const [otp5, setOtp5] = useState("");
   const [otp6, setOtp6] = useState("");
   const [resending, setResending] = useState(false);
-  
+
+  // Licence step: the uploaded document, what was read from it, and the
+  // (editable) licence numbers that go on to the registration.
+  const [licenseFile, setLicenseFile] = useState<File | null>(null);
+  const [licenseDetails, setLicenseDetails] = useState<ExtractedLicense | null>(null);
+  const [licenseNumber, setLicenseNumber] = useState("");
+  const [dohLicense, setDohLicense] = useState("");
+
   // Basic Details Form States
   const [clinicName, setClinicName] = useState("");
   const [email, setEmail] = useState("");
@@ -37,16 +64,16 @@ export default function SignupPage() {
   // Password States
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  
+
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [timeLeft, setTimeLeft] = useState(600); // 10 minutes
-  
+
   const router = useRouter();
 
   // Countdown timer for OTP
   useEffect(() => {
-    if (step !== 2 || timeLeft <= 0) return;
+    if (step !== STEP_OTP || timeLeft <= 0) return;
     const interval = setInterval(() => {
       setTimeLeft((prev) => prev - 1);
     }, 1000);
@@ -105,8 +132,41 @@ export default function SignupPage() {
 
   const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
 
-  // Step 1: Send OTP to email
-  const handleStep1Submit = async (e: React.FormEvent) => {
+  // Licence step: a licence was read — keep it and prefill what it tells us.
+  const handleLicenseRead = (file: File, details: ExtractedLicense) => {
+    setError("");
+    setLicenseFile(file);
+    setLicenseDetails(details);
+    setLicenseNumber(details.licenseNumber ?? "");
+    setDohLicense(details.secondaryLicense ?? "");
+    // The facility name on the licence is what the admin will compare the
+    // registered clinic name against; the clinic can still edit it on the
+    // Basic Details step.
+    if (details.clinicName) setClinicName(details.clinicName);
+  };
+
+  // Licence step: continue only with a readable, in-date licence.
+  const handleLicenseSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!licenseFile || !licenseDetails) {
+      setError("Please upload your clinic's licence to continue.");
+      return;
+    }
+    const days = licenseDetails.daysUntilExpiry ?? daysUntilDate(licenseDetails.expiryDate);
+    if (days !== null && days < 0) {
+      setError(`This licence expired on ${licenseDetails.expiryDate}. Please upload a current licence.`);
+      return;
+    }
+    if (!licenseNumber.trim()) {
+      setError("Enter the licence number — we couldn't read one from your document.");
+      return;
+    }
+    setError("");
+    setStep(STEP_CONTACT);
+  };
+
+  // Contact step: send OTP to email
+  const handleContactSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const value = emailOrPhone.trim();
     if (!value || !value.includes("@")) {
@@ -123,12 +183,13 @@ export default function SignupPage() {
       });
       const data = await res.json();
       if (res.ok) {
-        setStep(2);
+        setStep(STEP_OTP);
         setTimeLeft(600);
         setOtp1(""); setOtp2(""); setOtp3(""); setOtp4(""); setOtp5(""); setOtp6("");
-        // Step 3's own "Email" field defaults to the same address already
-        // verified here, rather than asking for it a second time — still
-        // editable if the clinic wants a different public-facing contact.
+        // The Basic Details step's own "Email" field defaults to the same
+        // address already verified here, rather than asking for it a second
+        // time — still editable if the clinic wants a different public-facing
+        // contact.
         setEmail(value.toLowerCase());
       } else if (res.status === 409) {
         setError("An account with this email already exists. Please log in.");
@@ -144,8 +205,8 @@ export default function SignupPage() {
     }
   };
 
-  // Step 2: Verify OTP
-  const handleStep2Submit = async (e: React.FormEvent) => {
+  // OTP step: verify the code
+  const handleOtpSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const completeOtp = otp1 + otp2 + otp3 + otp4 + otp5 + otp6;
     if (completeOtp.length < 6) {
@@ -163,7 +224,7 @@ export default function SignupPage() {
       const data = await res.json();
       if (data.verified) {
         setError("");
-        setStep(3);
+        setStep(STEP_DETAILS);
       } else {
         switch (data.reason) {
           case "INVALID_CODE":
@@ -186,19 +247,19 @@ export default function SignupPage() {
     }
   };
 
-  // Step 3: Basic Details Submission
-  const handleStep3Submit = (e: React.FormEvent) => {
+  // Basic Details Submission
+  const handleDetailsSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!clinicName.trim() || !phone.trim() || !agreed) {
       setError("Please complete all required fields and agree to the terms.");
       return;
     }
     setError("");
-    setStep(4);
+    setStep(STEP_PASSWORD);
   };
 
-  // Step 4: Password Creation & Registration Submit
-  const handleStep4Submit = async (e: React.FormEvent) => {
+  // Password Creation & Registration Submit
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
 
@@ -211,7 +272,8 @@ export default function SignupPage() {
       return;
     }
 
-    // Use the email collected in step 3; fall back to emailOrPhone from step 1
+    // Use the email collected on the Basic Details step; fall back to
+    // emailOrPhone from the contact step
     const registrationEmail = email.trim() || emailOrPhone.trim();
 
     setLoading(true);
@@ -227,6 +289,11 @@ export default function SignupPage() {
           password,
           clinicName,
           phone,
+          // From the licence step — the document itself is attached below,
+          // once there is a session to upload it under.
+          licenseNumber: licenseNumber.trim() || null,
+          dohLicense:    dohLicense.trim() || null,
+          licenseDetails: licenseDetailsForSave(licenseDetails),
         }),
       });
 
@@ -257,7 +324,21 @@ export default function SignupPage() {
           setLoading(false);
           return;
         }
-        setStep(5);
+
+        // Attach the licence document now that there is a session. Not fatal
+        // if it fails: the clinic has no file on record then, so the Company
+        // Info step asks for the licence again.
+        if (licenseFile) {
+          try {
+            const form = new FormData();
+            form.append("license", licenseFile);
+            const up = await apiFetch("/api/clinics/license-file", { method: "POST", body: form });
+            if (!up.ok) console.warn("Licence file upload failed:", up.status);
+          } catch (uploadErr) {
+            console.warn("Licence file upload failed:", uploadErr);
+          }
+        }
+        setStep(STEP_DONE);
       } else if (res.status === 409) {
         setError("An account with this email already exists.");
       } else {
@@ -288,13 +369,13 @@ export default function SignupPage() {
 
   return (
     <div className="relative min-h-screen bg-gradient-to-tr from-slate-50 via-white to-indigo-50/30 flex flex-col justify-between py-12 px-4 md:px-8 overflow-hidden font-outfit">
-      
+
       {/* Decorative Blurs */}
       <div className="absolute -bottom-24 -left-24 w-[400px] h-[400px] bg-purple-200/20 rounded-full blur-[120px] pointer-events-none select-none" />
       <div className="absolute -top-24 -right-24 w-[350px] h-[350px] bg-blue-200/20 rounded-full blur-[100px] pointer-events-none select-none" />
 
       <div className="w-full max-w-[1000px] mx-auto flex flex-col items-center flex-1 justify-start pt-8 md:pt-16 z-10">
-        
+
         {/* Wellness Logo at Top */}
         <div className="mb-12 flex items-center gap-3 select-none">
           {branding.logoUrl ? (
@@ -318,115 +399,48 @@ export default function SignupPage() {
           </span>
         </div>
 
-        {/* Step Progress Indicators (Hidden on step 5 / Success screen) */}
-        {step < 5 && (
+        {/* Step Progress Indicators (Hidden on the Success screen) */}
+        {step < STEP_DONE && (
           <div className="w-full max-w-[900px] border-b border-indigo-100/50 relative flex justify-between items-stretch mb-16 select-none animate-fadeIn">
-            
-            {/* STEP 1 Tab */}
-            <button
-              type="button"
-              onClick={() => step > 1 && setStep(1)}
-              className="flex-1 pb-4 flex flex-col items-center gap-1 group relative outline-none transition"
-            >
-              <div className="flex items-center gap-2">
-                <span className={`text-base font-outfit transition-colors duration-250 ${
-                  step === 1 
-                    ? "bg-gradient-to-r from-[#8AA0FF] to-[#5476FC] bg-clip-text text-transparent font-bold" 
-                    : "text-gray-400 font-normal"
-                }`}>
-                  01
-                </span>
-                <span className={`text-[0.68rem] tracking-wide transition-colors duration-250 font-outfit ${
-                  step === 1 ? "text-gray-700 font-semibold" : "text-gray-400 font-normal"
-                }`}>
-                  Verify Email/Phone
-                </span>
-              </div>
-              {step === 1 && (
-                <div className="absolute bottom-[-1px] left-0 right-0 h-[2px] bg-gradient-to-r from-[#8AA0FF] to-[#5476FC]" />
-              )}
-            </button>
-
-            {/* STEP 2 Tab */}
-            <button
-              type="button"
-              onClick={() => step > 2 && setStep(2)}
-              className="flex-1 pb-4 flex flex-col items-center gap-1 group relative outline-none transition"
-            >
-              <div className="flex items-center gap-2">
-                <span className={`text-base font-outfit transition-colors duration-250 ${
-                  step === 2 
-                    ? "bg-gradient-to-r from-[#8AA0FF] to-[#5476FC] bg-clip-text text-transparent font-bold" 
-                    : "text-gray-400 font-normal"
-                }`}>
-                  02
-                </span>
-                <span className={`text-[0.68rem] tracking-wide transition-colors duration-250 font-outfit ${
-                  step === 2 ? "text-gray-700 font-semibold" : "text-gray-400 font-normal"
-                }`}>
-                  OTP Verification
-                </span>
-              </div>
-              {step === 2 && (
-                <div className="absolute bottom-[-1px] left-0 right-0 h-[2px] bg-gradient-to-r from-[#8AA0FF] to-[#5476FC]" />
-              )}
-            </button>
-
-            {/* STEP 3 Tab */}
-            <button
-              type="button"
-              onClick={() => step > 3 && setStep(3)}
-              className="flex-1 pb-4 flex flex-col items-center gap-1 group relative outline-none transition"
-            >
-              <div className="flex items-center gap-2">
-                <span className={`text-base font-outfit transition-colors duration-250 ${
-                  step === 3 
-                    ? "bg-gradient-to-r from-[#8AA0FF] to-[#5476FC] bg-clip-text text-transparent font-bold" 
-                    : "text-gray-400 font-normal"
-                }`}>
-                  03
-                </span>
-                <span className={`text-[0.68rem] tracking-wide transition-colors duration-250 font-outfit ${
-                  step === 3 ? "text-gray-700 font-semibold" : "text-gray-400 font-normal"
-                }`}>
-                  Basic Details
-                </span>
-              </div>
-              {step === 3 && (
-                <div className="absolute bottom-[-1px] left-0 right-0 h-[2px] bg-gradient-to-r from-[#8AA0FF] to-[#5476FC]" />
-              )}
-            </button>
-
-            {/* STEP 4 Tab */}
-            <button
-              type="button"
-              disabled
-              className="flex-1 pb-4 flex flex-col items-center gap-1 group relative outline-none transition cursor-default"
-            >
-              <div className="flex items-center gap-2">
-                <span className={`text-base font-outfit transition-colors duration-250 ${
-                  step === 4 
-                    ? "bg-gradient-to-r from-[#8AA0FF] to-[#5476FC] bg-clip-text text-transparent font-bold" 
-                    : "text-gray-400 font-normal"
-                }`}>
-                  04
-                </span>
-                <span className={`text-[0.68rem] tracking-wide transition-colors duration-250 font-outfit ${
-                  step === 4 ? "text-gray-700 font-semibold" : "text-gray-400 font-normal"
-                }`}>
-                  Create Password
-                </span>
-              </div>
-              {step === 4 && (
-                <div className="absolute bottom-[-1px] left-0 right-0 h-[2px] bg-gradient-to-r from-[#8AA0FF] to-[#5476FC]" />
-              )}
-            </button>
+            {TABS.map((tab) => {
+              const active = step === tab.n;
+              // Earlier steps can be revisited; the password step can't be
+              // jumped to, and nothing can be skipped forward.
+              const clickable = tab.n < step && tab.n !== STEP_PASSWORD;
+              return (
+                <button
+                  key={tab.n}
+                  type="button"
+                  disabled={!clickable}
+                  onClick={() => clickable && setStep(tab.n)}
+                  className={`flex-1 pb-4 flex flex-col items-center gap-1 group relative outline-none transition ${clickable ? "" : "cursor-default"}`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span className={`text-base font-outfit transition-colors duration-250 ${
+                      active
+                        ? "bg-gradient-to-r from-[#8AA0FF] to-[#5476FC] bg-clip-text text-transparent font-bold"
+                        : "text-gray-400 font-normal"
+                    }`}>
+                      {String(tab.n).padStart(2, "0")}
+                    </span>
+                    <span className={`text-[0.68rem] tracking-wide transition-colors duration-250 font-outfit ${
+                      active ? "text-gray-700 font-semibold" : "text-gray-400 font-normal"
+                    }`}>
+                      {tab.label}
+                    </span>
+                  </div>
+                  {active && (
+                    <div className="absolute bottom-[-1px] left-0 right-0 h-[2px] bg-gradient-to-r from-[#8AA0FF] to-[#5476FC]" />
+                  )}
+                </button>
+              );
+            })}
           </div>
         )}
 
         {/* Dynamic Multi-Step Form Card */}
         <div className="bg-white rounded-[2.5rem] shadow-[0_20px_50px_rgba(79,70,229,0.06)] border border-indigo-50/50 p-10 md:p-12 w-full max-w-[500px] backdrop-blur-sm relative overflow-hidden transition-all duration-300">
-          
+
           {/* Error Banner */}
           {error && (
             <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 mb-6 text-sm text-center font-outfit">
@@ -435,16 +449,30 @@ export default function SignupPage() {
           )}
 
           {/* Render Step Component dynamically */}
-          {step === 1 && (
-            <Step1VerifyContact
-              emailOrPhone={emailOrPhone}
-              setEmailOrPhone={setEmailOrPhone}
-              onSubmit={handleStep1Submit}
-              loading={loading}
+          {step === STEP_LICENSE && (
+            <StepLicense
+              licenseFile={licenseFile}
+              details={licenseDetails}
+              licenseNumber={licenseNumber}
+              setLicenseNumber={setLicenseNumber}
+              dohLicense={dohLicense}
+              setDohLicense={setDohLicense}
+              onRead={handleLicenseRead}
+              onSubmit={handleLicenseSubmit}
             />
           )}
 
-          {step === 2 && (
+          {step === STEP_CONTACT && (
+            <Step1VerifyContact
+              emailOrPhone={emailOrPhone}
+              setEmailOrPhone={setEmailOrPhone}
+              onSubmit={handleContactSubmit}
+              loading={loading}
+              onGoBack={() => { setError(""); setStep(STEP_LICENSE); }}
+            />
+          )}
+
+          {step === STEP_OTP && (
             <Step2OTPVerify
               emailOrPhone={emailOrPhone}
               otp1={otp1}
@@ -464,15 +492,15 @@ export default function SignupPage() {
               setOtp4={setOtp4}
               setOtp5={setOtp5}
               setOtp6={setOtp6}
-              onSubmit={handleStep2Submit}
-              onGoBack={() => setStep(1)}
+              onSubmit={handleOtpSubmit}
+              onGoBack={() => setStep(STEP_CONTACT)}
               loading={loading}
               onResend={handleResend}
               resending={resending}
             />
           )}
 
-          {step === 3 && (
+          {step === STEP_DETAILS && (
             <Step3BasicDetails
               clinicName={clinicName}
               setClinicName={setClinicName}
@@ -482,27 +510,27 @@ export default function SignupPage() {
               setPhone={setPhone}
               agreed={agreed}
               setAgreed={setAgreed}
-              onSubmit={handleStep3Submit}
-              onGoBack={() => setStep(2)}
+              onSubmit={handleDetailsSubmit}
+              onGoBack={() => setStep(STEP_OTP)}
             />
           )}
 
-          {step === 4 && (
+          {step === STEP_PASSWORD && (
             <Step4CreatePassword
               password={password}
               setPassword={setPassword}
               confirmPassword={confirmPassword}
               setConfirmPassword={setConfirmPassword}
               loading={loading}
-              onSubmit={handleStep4Submit}
-              onGoBack={() => setStep(3)}
+              onSubmit={handlePasswordSubmit}
+              onGoBack={() => setStep(STEP_DETAILS)}
               usernameValue={email || emailOrPhone}
               submitLabel="Sign Up"
               loadingLabel="Signing Up..."
             />
           )}
 
-          {step === 5 && (
+          {step === STEP_DONE && (
             <Step5Success
               onComplete={handleFinalComplete}
             />

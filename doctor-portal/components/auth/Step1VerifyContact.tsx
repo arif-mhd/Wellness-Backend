@@ -5,6 +5,8 @@ interface Step1VerifyContactProps {
   setEmailOrPhone: (value: string) => void;
   onSubmit: (e: React.FormEvent) => void;
   loading?: boolean;
+  /** When provided, shows a Go Back button (clinic sign-up has a licence step before this one). */
+  onGoBack?: () => void;
 }
 
 export default function Step1VerifyContact({
@@ -12,6 +14,7 @@ export default function Step1VerifyContact({
   setEmailOrPhone,
   onSubmit,
   loading = false,
+  onGoBack,
 }: Step1VerifyContactProps) {
   return (
     <form onSubmit={onSubmit} className="flex flex-col items-center text-center">
@@ -49,6 +52,16 @@ export default function Step1VerifyContact({
           <path strokeLinecap="round" strokeLinejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" />
         </svg>
       </button>
+
+      {onGoBack && (
+        <button
+          type="button"
+          onClick={onGoBack}
+          className="mt-6 text-gray-700 font-semibold font-outfit text-sm hover:underline focus:outline-none text-center"
+        >
+          Go Back
+        </button>
+      )}
     </form>
   );
 }
