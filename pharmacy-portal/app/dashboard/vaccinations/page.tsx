@@ -2,20 +2,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import Session from "supertokens-web-js/recipe/session";
 import { useAccountRole } from "@/hooks/useAccountRole";
 import { useCountryConfig } from "@/components/CountryConfigContext";
 import { formatCurrency } from "@/lib/currency";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-
-async function apiFetch(path: string, opts: RequestInit = {}) {
-  const token = await Session.getAccessToken();
-  return fetch(`${API_URL}${path}`, {
-    ...opts,
-    headers: { Authorization: `Bearer ${token ?? ""}`, ...(opts.headers ?? {}) },
-  });
-}
+import { apiFetch } from "@/lib/apiFetch";
 
 interface Vaccine {
   id: string;
@@ -319,7 +309,7 @@ export default function VaccinationsPage() {
                     <td className="px-6 py-4 text-xs text-[#383F45]">{v.ageRange || "—"}</td>
                     <td className="px-6 py-4 text-right text-xs text-[#383F45]">{v.doses_required ?? 1}</td>
                     <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium text-[#5476FC]">
-                      {formatCurrency(v.price.toFixed(2), currency)}
+                      {formatCurrency(Number(v.price ?? 0).toFixed(2), currency)}
                     </td>
                   </tr>
                 ))}
@@ -349,7 +339,7 @@ export default function VaccinationsPage() {
                 <label className="text-[11px] font-medium text-[#676E76]">Vaccine</label>
                 <select
                   value={catalogVaccineId}
-                  onChange={(e) => { setCatalogVaccineId(e.target.value); setFormError(null); }}
+                  onChange={(e) => { setCatalogVaccineId(e.target.value); setForm(EMPTY_VACCINE_FORM); setFormError(null); }}
                   className="w-full rounded-xl border border-[#EBEEF5] bg-[#F8FAFC] px-4 py-2.5 text-sm text-[#24292E] outline-none focus:border-[#5476FC]"
                 >
                   <option value="">Custom vaccine (not in the catalogue)</option>

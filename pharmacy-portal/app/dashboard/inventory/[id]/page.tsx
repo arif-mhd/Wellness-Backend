@@ -2,21 +2,11 @@
 
 import { useEffect, useState, use, useRef } from "react";
 import { useRouter } from "next/navigation";
-import Session from "supertokens-web-js/recipe/session";
 import Link from "next/link";
 import { useAccountRole } from "@/hooks/useAccountRole";
 import { useCountryConfig } from "@/components/CountryConfigContext";
 import { formatCurrency } from "@/lib/currency";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-
-async function apiFetch(path: string, opts: RequestInit = {}) {
-  const token = await Session.getAccessToken();
-  return fetch(`${API_URL}${path}`, {
-    ...opts,
-    headers: { Authorization: `Bearer ${token ?? ""}`, ...(opts.headers ?? {}) },
-  });
-}
+import { apiFetch } from "@/lib/apiFetch";
 
 interface Product {
   id: string;
@@ -41,6 +31,8 @@ interface Product {
   brandNames?: string[];
   /** Edit-form only: brandNames as the comma-separated text being typed. */
   brandNamesText?: string;
+  /** Edit-form only: raw price string so clearing input doesn't produce NaN. */
+  priceText?: string;
   numberOfTablets?: string;
   productSummary?: string;
   recommendedFor?: string;
@@ -58,6 +50,8 @@ interface LabTest {
   description?: string;
   /** Fields the platform admin filled in on the catalog test; the lab can't change those. */
   catalogLockedFields?: string[];
+  catalogTestId?: string | null;
+  priceText?: string;
   category: string;
   price: number;
   imageUrl?: string;
@@ -176,19 +170,27 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
     if (!item) return;
     if (!confirm(isLab ? "Delete this test?" : "Delete this product?")) return;
     setDeleting(item.id);
+    setError("");
     try {
-      await apiFetch(isLab ? `/api/lab/my-tests/${item.id}` : `/api/pharmacy/products/${item.id}`, { method: "DELETE" });
+      const res = await apiFetch(isLab ? `/api/lab/my-tests/${item.id}` : `/api/pharmacy/products/${item.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setError(d.error || (isLab ? "Failed to delete test." : "Failed to delete product."));
+        return;
+      }
       router.push("/dashboard/inventory");
-    } catch { /* silently */ } finally { setDeleting(null); }
+    } catch {
+      setError(isLab ? "Failed to delete test." : "Failed to delete product.");
+    } finally { setDeleting(null); }
   }
 
   function openEdit() {
     if (isLab) {
       if (!test) return;
-      setEditingTest({ ...test });
+      setEditingTest({ ...test, priceText: test.price != null ? String(test.price) : "" });
     } else {
       if (!product) return;
-      setEditing({ ...product, brandNamesText: (product.brandNames ?? []).join(", ") });
+      setEditing({ ...product, brandNamesText: (product.brandNames ?? []).join(", "), priceText: product.price != null ? String(product.price) : "" });
     }
     setEditImage(null);
     setEditPreview((isLab ? test?.imageUrl : product?.imageUrl) ?? null);
@@ -207,16 +209,24 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
   async function handleSaveEdit() {
     if (isLab) {
       if (!editingTest) return;
-      if (!editingTest.name || !editingTest.category || !editingTest.price) { setEditError("Name, category and price are required."); return; }
+      const priceStr = (editingTest.priceText ?? "").trim();
+      const parsedPrice = Number(priceStr);
+      if (!editingTest.name.trim() || !editingTest.category.trim() || !priceStr) {
+        setEditError("Name, category and price are required.");
+        return;
+      }
+      if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+        setEditError("Price must be a valid non-negative number.");
+        return;
+      }
       setSaving(true); setEditError("");
       try {
-        const token = await Session.getAccessToken();
         const form = new FormData();
-        form.append("name", editingTest.name);
+        form.append("name", editingTest.name.trim());
         form.append("description", editingTest.description ?? "");
         form.append("category", editingTest.category);
-        form.append("price", String(editingTest.price));
-        form.append("turnaround_hours", String(editingTest.turnaround_hours ?? ""));
+        form.append("price", String(parsedPrice));
+        form.append("turnaround_hours", editingTest.turnaround_hours != null ? String(editingTest.turnaround_hours) : "");
         form.append("requires_fasting", String(editingTest.requires_fasting ?? false));
         form.append("requires_doctor_approval", String(editingTest.requires_doctor_approval ?? false));
         form.append("homeVisitAvailable", String(editingTest.homeVisitAvailable ?? false));
@@ -226,12 +236,11 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
         form.append("patientInstructions", editingTest.patientInstructions ?? "");
         if (editImage) form.append("image", editImage);
 
-        const res = await fetch(`${API_URL}/api/lab/my-tests/${editingTest.id}`, {
+        const res = await apiFetch(`/api/lab/my-tests/${editingTest.id}`, {
           method: "PUT",
-          headers: { Authorization: `Bearer ${token ?? ""}` },
           body: form,
         });
-        if (!res.ok) { const d = await res.json(); setEditError(d.error || "Failed to update."); return; }
+        if (!res.ok) { const d = await res.json().catch(() => ({})); setEditError(d.error || "Failed to update."); return; }
         const d = await res.json();
         setTest(d.test);
         setEditingTest(null);
@@ -240,15 +249,23 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
     }
 
     if (!editing) return;
-    if (!editing.name || !editing.category || !editing.price) { setEditError("Name, category and price are required."); return; }
+    const priceStr = (editing.priceText ?? "").trim();
+    const parsedPrice = Number(priceStr);
+    if (!editing.name.trim() || !editing.category.trim() || !priceStr) {
+      setEditError("Name, category and price are required.");
+      return;
+    }
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      setEditError("Price must be a valid non-negative number.");
+      return;
+    }
     setSaving(true); setEditError("");
     try {
-      const token = await Session.getAccessToken();
       const form = new FormData();
-      form.append("name", editing.name);
+      form.append("name", editing.name.trim());
       form.append("description", editing.description ?? "");
       form.append("category", editing.category);
-      form.append("price", String(editing.price));
+      form.append("price", String(parsedPrice));
       form.append("inStock", String(editing.inStock));
       form.append("requiresPrescription", String(editing.requiresPrescription ?? false));
       form.append("batchNumber", editing.batchNumber ?? "");
@@ -265,12 +282,11 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
       form.append("howToUse", editing.howToUse ?? "");
       if (editImage) form.append("image", editImage);
 
-      const res = await fetch(`${API_URL}/api/pharmacy/products/${editing.id}`, {
+      const res = await apiFetch(`/api/pharmacy/products/${editing.id}`, {
         method: "PUT",
-        headers: { Authorization: `Bearer ${token ?? ""}` },
         body: form,
       });
-      if (!res.ok) { const d = await res.json(); setEditError(d.error || "Failed to update."); return; }
+      if (!res.ok) { const d = await res.json().catch(() => ({})); setEditError(d.error || "Failed to update."); return; }
       const d = await res.json();
       setProduct(d.product);
       setEditing(null);
@@ -380,7 +396,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
           <div className="bg-white rounded-xl border border-[#EBEEF5] shadow-sm p-6 space-y-4 transition-all hover:border-gray-300">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-[#676E76] uppercase tracking-wider">Price</span>
-              <span className="text-[22px] font-semibold text-[#5476FC] tracking-[-0.44px]">{formatCurrency(item.price.toFixed(2), currency)}</span>
+              <span className="text-[22px] font-semibold text-[#5476FC] tracking-[-0.44px]">{formatCurrency(Number(item.price ?? 0).toFixed(2), currency)}</span>
             </div>
             {isLab ? (
               <div className="flex items-center justify-between">
@@ -665,8 +681,8 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
 
               <div>
                 <label className="block text-xs font-semibold text-[#676E76] uppercase tracking-wider mb-1.5">Price ({currency.code}) *</label>
-                <input type="number" min="0" step="0.01" value={editing.price}
-                  onChange={e => setEditing(prev => prev ? { ...prev, price: parseFloat(e.target.value) } : prev)}
+                <input type="number" min="0" step="0.01" value={editing.priceText ?? ""}
+                  onChange={e => setEditing(prev => prev ? { ...prev, priceText: e.target.value } : prev)}
                   className="w-full h-11 px-4 bg-[#F5F7FB] rounded-xl text-sm text-[#24292E] border border-transparent focus:outline-none focus:border-[#5476FC]/50 focus:bg-white transition-all" />
               </div>
 
@@ -764,7 +780,9 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
               <div>
                 <label className="block text-xs font-semibold text-[#676E76] uppercase tracking-wider mb-1.5">Test Name *</label>
                 <input value={editingTest.name} onChange={e => setEditingTest(prev => prev ? { ...prev, name: e.target.value } : prev)}
-                  className="w-full h-11 px-4 bg-[#F5F7FB] rounded-xl text-sm text-[#24292E] border border-transparent focus:outline-none focus:border-[#5476FC]/50 focus:bg-white transition-all" />
+                  readOnly={!!editingTest.catalogTestId}
+                  className={"w-full h-11 px-4 bg-[#F5F7FB] rounded-xl text-sm text-[#24292E] border border-transparent focus:outline-none focus:border-[#5476FC]/50 focus:bg-white transition-all" + (editingTest.catalogTestId ? " opacity-70 cursor-not-allowed" : "")} />
+                {editingTest.catalogTestId && <p className="text-[11px] text-[#A0A8B0] mt-1">Set by the platform catalog for every lab offering this test.</p>}
               </div>
 
               <div>
@@ -818,15 +836,16 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
               <div>
                 <label className="block text-xs font-semibold text-[#676E76] uppercase tracking-wider mb-1.5">Category *</label>
                 <select value={editingTest.category} onChange={e => setEditingTest(prev => prev ? { ...prev, category: e.target.value } : prev)}
-                  className="w-full h-11 px-4 bg-[#F5F7FB] rounded-xl text-sm text-[#24292E] border border-transparent focus:outline-none focus:border-[#5476FC]/50 focus:bg-white transition-all appearance-none">
+                  disabled={!!editingTest.catalogTestId}
+                  className={"w-full h-11 px-4 bg-[#F5F7FB] rounded-xl text-sm text-[#24292E] border border-transparent focus:outline-none focus:border-[#5476FC]/50 focus:bg-white transition-all appearance-none" + (editingTest.catalogTestId ? " opacity-70 cursor-not-allowed" : "")}>
                   {LAB_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
                 </select>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-[#676E76] uppercase tracking-wider mb-1.5">Price ({currency.code}) *</label>
-                <input type="number" min="0" step="0.01" value={editingTest.price}
-                  onChange={e => setEditingTest(prev => prev ? { ...prev, price: parseFloat(e.target.value) } : prev)}
+                <input type="number" min="0" step="0.01" value={editingTest.priceText ?? ""}
+                  onChange={e => setEditingTest(prev => prev ? { ...prev, priceText: e.target.value } : prev)}
                   className="w-full h-11 px-4 bg-[#F5F7FB] rounded-xl text-sm text-[#24292E] border border-transparent focus:outline-none focus:border-[#5476FC]/50 focus:bg-white transition-all" />
               </div>
 
@@ -864,12 +883,17 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
               <div className="flex items-center justify-between bg-[#F8FAFC] rounded-xl p-4 border border-[#EBEEF5]">
                 <div>
                   <p className="text-[13px] font-semibold text-[#24292E]">Requires Doctor Approval</p>
-                  <p className="text-[11px] text-[#A0A8B0] mt-1">Patients need a doctor's approval before booking</p>
+                  <p className="text-[11px] text-[#A0A8B0] mt-1">
+                    {editingTest.catalogTestId
+                      ? "Set by the platform catalog for every lab offering this test"
+                      : "Patients need a doctor's approval before booking"}
+                  </p>
                 </div>
                 <button
                   type="button"
+                  disabled={!!editingTest.catalogTestId}
                   onClick={() => setEditingTest(prev => prev ? { ...prev, requires_doctor_approval: !prev.requires_doctor_approval } : prev)}
-                  className={`relative w-12 h-6 rounded-full transition-colors ${editingTest.requires_doctor_approval ? "bg-[#5476FC]" : "bg-[#EBEEF5]"}`}
+                  className={`relative w-12 h-6 rounded-full transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${editingTest.requires_doctor_approval ? "bg-[#5476FC]" : "bg-[#EBEEF5]"}`}
                 >
                   <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${editingTest.requires_doctor_approval ? "translate-x-6" : ""}`} />
                 </button>

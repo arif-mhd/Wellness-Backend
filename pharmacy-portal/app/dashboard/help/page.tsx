@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { apiFetch } from "@/lib/apiFetch";
-import ProtectedRoute from "@/components/ProtectedRoute";
+import { useAccountRole } from "@/hooks/useAccountRole";
 
 interface SupportTicket {
   id: string;
@@ -21,6 +21,8 @@ interface SupportTicket {
 
 export default function HelpSupportPage() {
   const router = useRouter();
+  const { role } = useAccountRole();
+  const isLab = role === "lab";
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<"All" | "Open" | "In Progress" | "Closed">("All");
@@ -35,6 +37,7 @@ export default function HelpSupportPage() {
   const [contactNumber, setContactNumber] = useState("");
   const [comments, setComments] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
 
   const fetchTickets = useCallback(async () => {
     setLoading(true);
@@ -75,28 +78,37 @@ export default function HelpSupportPage() {
     if (!ticketDescription) return;
 
     setSubmitting(true);
+    setSubmitError("");
     try {
+      const fullDescription = contactNumber.trim()
+        ? `${ticketDescription}\n\nContact Number: ${contactNumber.trim()}`
+        : ticketDescription;
       const res = await apiFetch("/api/support", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           subject: ticketSubject,
-          description: ticketDescription,
+          description: fullDescription,
           category: selectedCategory.toLowerCase().replace(/ /g, "_"),
-          role: "pharmacy",
+          role: isLab ? "lab" : "pharmacy",
         }),
       });
-      if (res.ok) {
-        const newTicket = await res.json();
-        setTickets((prev) => [newTicket, ...prev]);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        setSubmitError(err.error || "Failed to create support ticket. Please try again.");
+        return;
       }
-    } finally {
-      setSubmitting(false);
+      const newTicket = await res.json();
+      setTickets((prev) => [newTicket, ...prev]);
       setSubject("");
       setContactNumber("");
       setComments("");
       setSelectedCategory("Technical Problems");
       setShowRaiseIssue(false);
+    } catch {
+      setSubmitError("Network error. Please try again.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -109,7 +121,7 @@ export default function HelpSupportPage() {
   }
 
   return (
-    <ProtectedRoute>
+    <>
       <div className="px-10 pb-12 select-none flex flex-col gap-8 relative">
 
         {/* Page title */}
@@ -492,10 +504,16 @@ export default function HelpSupportPage() {
               />
             </div>
 
+            {submitError && (
+              <div className="px-4 py-3 bg-[#FEE2E2] border border-[#FCA5A5] rounded-xl text-xs text-[#F25252] font-medium">
+                {submitError}
+              </div>
+            )}
+
             {/* Action buttons */}
             <div className="flex items-center gap-3 mt-2">
               <button
-                onClick={() => setShowRaiseIssue(false)}
+                onClick={() => { setShowRaiseIssue(false); setSubmitError(""); }}
                 className="flex-1 py-3 rounded-[14px] bg-[#EEF2FF] text-[#243D7F] hover:bg-[#E4EAFF] font-medium text-[13px] tracking-[-0.26px] transition-all"
                 style={{ fontFamily: "Outfit, sans-serif" }}
               >
@@ -514,6 +532,6 @@ export default function HelpSupportPage() {
           </div>
         </div>
       )}
-    </ProtectedRoute>
+    </>
   );
 }

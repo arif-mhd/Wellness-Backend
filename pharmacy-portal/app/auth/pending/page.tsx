@@ -3,9 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { signOut } from "supertokens-web-js/recipe/session";
-import Session from "supertokens-web-js/recipe/session";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
+import { apiFetch } from "@/lib/apiFetch";
 
 export default function PendingPage() {
   const router = useRouter();
@@ -14,14 +12,18 @@ export default function PendingPage() {
   useEffect(() => {
     (async () => {
       try {
-        const token = await Session.getAccessToken();
-        const res = await fetch(`${API_URL}/auth/me`, { headers: { Authorization: `Bearer ${token ?? ""}` } });
+        const res = await apiFetch("/auth/me");
+        if (!res.ok) return;
         const data = await res.json();
         const roles: string[] = data.roles ?? [];
+        if (roles.includes("pharmacy") || roles.includes("lab")) {
+          router.replace("/dashboard");
+          return;
+        }
         setIsLab(roles.includes("lab_pending"));
       } catch { /* keep pharmacy copy as the default */ }
     })();
-  }, []);
+  }, [router]);
 
   const businessLabel = isLab ? "lab" : "pharmacy";
 

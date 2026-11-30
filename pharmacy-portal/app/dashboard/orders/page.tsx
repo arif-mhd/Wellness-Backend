@@ -1,20 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import Session from "supertokens-web-js/recipe/session";
 import { useAccountRole } from "@/hooks/useAccountRole";
 import { useCountryConfig } from "@/components/CountryConfigContext";
 import { formatCurrency } from "@/lib/currency";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-
-async function apiFetch(path: string, opts: RequestInit = {}) {
-  const token = await Session.getAccessToken();
-  return fetch(`${API_URL}${path}`, {
-    ...opts,
-    headers: { Authorization: `Bearer ${token ?? ""}`, ...(opts.headers ?? {}) },
-  });
-}
+import { apiFetch } from "@/lib/apiFetch";
 
 interface OrderItem {
   medicine_id: string;
@@ -152,6 +142,8 @@ export default function OrdersPage() {
   const [labTab, setLabTab] = useState<"tests" | "vaccinations">("tests");
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState<string | null>(null);
+  const [orderError, setOrderError] = useState("");
+  const [bookingError, setBookingError] = useState("");
 
   // Prescription review modal
   const [reviewOrder, setReviewOrder] = useState<Order | null>(null);
@@ -171,7 +163,7 @@ export default function OrdersPage() {
         if (vRes.ok) { const d = await vRes.json(); setVaccinationBookings(d.bookings ?? []); }
       } else {
         const res = await apiFetch("/api/pharmacy/orders");
-        if (res.ok) { const d = await res.json(); setOrders(d.orders); }
+        if (res.ok) { const d = await res.json(); setOrders(d.orders ?? []); }
       }
     } catch {
       // silently fail
@@ -186,6 +178,7 @@ export default function OrdersPage() {
 
   const updateStatus = async (orderId: string, newStatus: string) => {
     setUpdating(orderId);
+    setOrderError("");
     try {
       const res = await apiFetch(`/api/pharmacy/orders/${orderId}/status`, {
         method: "PATCH",
@@ -194,9 +187,12 @@ export default function OrdersPage() {
       });
       if (res.ok) {
         await load();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setOrderError(err.error ?? "Couldn't update order status.");
       }
     } catch {
-      // silently fail
+      setOrderError("Couldn't reach the server.");
     } finally {
       setUpdating(null);
     }
@@ -239,6 +235,7 @@ export default function OrdersPage() {
 
   const updateVaccinationStatus = async (bookingId: string, newStatus: string) => {
     setUpdating(bookingId);
+    setBookingError("");
     try {
       const res = await apiFetch(`/api/vaccines/bookings/${bookingId}/status`, {
         method: "PATCH",
@@ -247,15 +244,16 @@ export default function OrdersPage() {
       });
       if (res.ok) {
         await load();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setBookingError(err.error ?? "Couldn't update this vaccination booking.");
       }
     } catch {
-      // silently fail
+      setBookingError("Couldn't reach the server.");
     } finally {
       setUpdating(null);
     }
   };
-
-  const [bookingError, setBookingError] = useState("");
 
   const updateBookingStatus = async (bookingId: string, newStatus: string) => {
     setUpdating(bookingId);
@@ -312,6 +310,8 @@ export default function OrdersPage() {
         const err = await res.json().catch(() => ({}));
         setBookingError(err.error ?? "Couldn't remove the file.");
       }
+    } catch {
+      setBookingError("Couldn't reach the server.");
     } finally {
       setUpdating(null);
     }
@@ -363,6 +363,9 @@ export default function OrdersPage() {
 
         {labTab === "vaccinations" ? (
           <div className="bg-white rounded-xl border border-[#EBEEF5] shadow-sm overflow-hidden">
+            {bookingError && (
+              <div className="m-4 px-4 py-3 bg-[#FEE2E2] border border-[#FCA5A5] rounded-xl text-sm text-[#F25252] font-medium">{bookingError}</div>
+            )}
             {vaccinationBookings.length === 0 ? (
               <div className="py-20 flex flex-col items-center text-center">
                 <p className="font-semibold text-[#24292E] mb-1 text-base">No vaccination bookings yet</p>
@@ -594,6 +597,9 @@ export default function OrdersPage() {
       </div>
 
       <div className="bg-white rounded-xl border border-[#EBEEF5] shadow-sm overflow-hidden">
+        {orderError && (
+          <div className="m-4 px-4 py-3 bg-[#FEE2E2] border border-[#FCA5A5] rounded-xl text-sm text-[#F25252] font-medium">{orderError}</div>
+        )}
         {orders.length === 0 ? (
           <div className="py-20 flex flex-col items-center text-center">
             <div className="w-12 h-12 rounded-xl bg-[#F8FAFC] flex items-center justify-center mb-4">
@@ -646,7 +652,7 @@ export default function OrdersPage() {
                                 <span className="ml-1.5 inline-flex px-1.5 py-px rounded text-[9px] font-semibold bg-amber-50 text-amber-700 border border-amber-100">Rx</span>
                               )}
                             </span>
-                            <span className="text-[11px] text-[#676E76]">{formatCurrency((item.quantity * item.unit_price).toFixed(2), currency)}</span>
+                            <span className="text-[11px] text-[#676E76]">{formatCurrency(Number((item.quantity ?? 0) * (item.unit_price ?? 0)).toFixed(2), currency)}</span>
                           </li>
                         ))}
                       </ul>
@@ -655,7 +661,7 @@ export default function OrdersPage() {
                       {order.delivery_address}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium text-[#5476FC]">
-                      {formatCurrency(order.total_amount.toFixed(2), currency)}
+                      {formatCurrency(Number(order.total_amount ?? 0).toFixed(2), currency)}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-right">
                       {order.myPrescriptionReview?.status === "pending" && (

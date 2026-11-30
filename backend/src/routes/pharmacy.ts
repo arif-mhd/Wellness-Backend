@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import EmailPassword from "supertokens-node/recipe/emailpassword";
 import UserRoles from "supertokens-node/recipe/userroles";
+import RecipeUserId from "supertokens-node/lib/build/recipeUserId";
 import { pharmaciesContainer, pharmacyProductsContainer, medicineOrdersContainer, notificationsContainer, feedbackContainer, otpCodesContainer, labServicesContainer, prescriptionsContainer } from "../config/cosmos";
 import { requireRole } from "../middleware/requireRole";
 import { SessionRequest } from "supertokens-node/framework/express";
@@ -439,7 +440,7 @@ router.post("/clinic-link-requests/reject", requireRole("pharmacy"), async (req:
 router.put("/me", requireRole("pharmacy"), async (req: SessionRequest, res: Response) => {
   try {
     const pharmacyId = req.session!.getUserId();
-    const { ownerName, pharmacyName, licenseNumber, phone, location, manager, operatingHours, emiratesId, identityDocuments } = req.body;
+    const { ownerName, pharmacyName, licenseNumber, phone, location, manager, operatingHours, emiratesId, identityDocuments, bankDetails } = req.body;
     const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : req.body.email;
 
     const { resource: existing } = await pharmaciesContainer.item(pharmacyId, pharmacyId).read();
@@ -457,6 +458,21 @@ router.put("/me", requireRole("pharmacy"), async (req: SessionRequest, res: Resp
       }
     }
 
+    if (email && email !== existing.email) {
+      const updateRes = await EmailPassword.updateEmailOrPassword({
+        recipeUserId: new RecipeUserId(pharmacyId),
+        email,
+      });
+      if (updateRes.status === "EMAIL_ALREADY_EXISTS_ERROR") {
+        res.status(409).json({ error: "An account with this email already exists." });
+        return;
+      }
+      if (updateRes.status !== "OK") {
+        res.status(400).json({ error: "Invalid email address." });
+        return;
+      }
+    }
+
     const updated = {
       ...existing,
       ...(ownerName && { ownerName }),
@@ -469,6 +485,7 @@ router.put("/me", requireRole("pharmacy"), async (req: SessionRequest, res: Resp
       ...(operatingHours !== undefined && { operatingHours }),
       ...(emiratesId !== undefined && { emiratesId }),
       ...(identityDocuments !== undefined && { identityDocuments: { ...existing.identityDocuments, ...identityDocuments } }),
+      ...(bankDetails !== undefined && { bankDetails }),
       updatedAt: new Date().toISOString(),
     };
 
@@ -538,8 +555,13 @@ router.post(
         numberOfTablets, productSummary, recommendedFor, benefits, sideEffects, howToUse,
       } = req.body;
 
-      if (!name || !category || !price) {
+      if (!name || !category || price === undefined || price === null || price === "") {
         res.status(400).json({ error: "name, category and price are required." });
+        return;
+      }
+      const parsedPrice = parseFloat(price);
+      if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+        res.status(400).json({ error: "price must be a valid non-negative number." });
         return;
       }
 
@@ -563,7 +585,7 @@ router.post(
         name,
         description:          description || null,
         category,
-        price:                parseFloat(price),
+        price:                parsedPrice,
         // Pharmacies flag availability with a plain toggle rather than
         // tracking exact counts — defaults to in-stock when not specified.
         inStock:              inStock === "false" || inStock === false ? false : true,
@@ -637,13 +659,22 @@ router.put(
         imageUrl = generateSasUrl(blobPath, 365);
       }
 
+      let parsedPrice: number | undefined;
+      if (price !== undefined && price !== null && price !== "") {
+        parsedPrice = parseFloat(price);
+        if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+          res.status(400).json({ error: "price must be a valid non-negative number." });
+          return;
+        }
+      }
+
       const now = new Date().toISOString();
       const updated = {
         ...existing,
         ...(name        && { name }),
         ...(description !== undefined && { description }),
         ...(category    && { category }),
-        ...(price       && { price: parseFloat(price) }),
+        ...(parsedPrice !== undefined && { price: parsedPrice }),
         ...(inStock     !== undefined && { inStock: !(inStock === "false" || inStock === false) }),
         ...(requiresPrescription !== undefined && {
           requiresPrescription: requiresPrescription === "true" || requiresPrescription === true,

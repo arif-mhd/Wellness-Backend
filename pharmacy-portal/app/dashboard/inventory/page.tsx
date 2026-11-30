@@ -1,22 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import Session from "supertokens-web-js/recipe/session";
 import Link from "next/link";
 import { useAccountRole } from "@/hooks/useAccountRole";
 import { useCountryConfig } from "@/components/CountryConfigContext";
 import { formatCurrency } from "@/lib/currency";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-
-async function apiFetch(path: string, opts: RequestInit = {}) {
-  const token = await Session.getAccessToken();
-  return fetch(`${API_URL}${path}`, {
-    ...opts,
-    headers: { Authorization: `Bearer ${token ?? ""}`, ...(opts.headers ?? {}) },
-  });
-}
+import { apiFetch } from "@/lib/apiFetch";
 
 interface Product {
   id: string; name: string; description?: string; category: string;
@@ -60,7 +50,7 @@ function StatusBadge({ status }: { status: keyof typeof STATUS_CONFIG }) {
   );
 }
 
-export default function InventoryPage() {
+function InventoryContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { role } = useAccountRole();
@@ -70,22 +60,35 @@ export default function InventoryPage() {
   const [products, setProducts]     = useState<Product[]>([]);
   const [tests, setTests]           = useState<LabTest[]>([]);
   const [loading, setLoading]       = useState(true);
+  const [loadError, setLoadError]   = useState("");
   const [filter, setFilter]         = useState<"all" | "flagged" | Product["status"]>("all");
-  // Seeded from ?search= so the header search bar can deep-link here.
-  const [search, setSearch]         = useState(() => searchParams.get("search") ?? "");
+  const urlSearch = searchParams.get("search") ?? "";
+  // Seeded from ?search= so the header search bar can deep-link here, and kept in sync on navigation.
+  const [search, setSearch]         = useState(urlSearch);
+
+  useEffect(() => {
+    setSearch(urlSearch);
+  }, [urlSearch]);
 
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    setLoadError("");
     try {
       if (isLab) {
         const res = await apiFetch("/api/lab/my-tests");
-        if (res.ok) { const d = await res.json(); setTests(d.tests ?? []); }
+        if (!res.ok) throw new Error();
+        const d = await res.json();
+        setTests(d.tests ?? []);
       } else {
         const res = await apiFetch("/api/pharmacy/products");
-        if (res.ok) { const d = await res.json(); setProducts(d.products); }
+        if (!res.ok) throw new Error();
+        const d = await res.json();
+        setProducts(d.products ?? []);
       }
-    } catch { /* silently */ } finally { setLoading(false); }
+    } catch {
+      setLoadError(isLab ? "Failed to load tests. Please try again." : "Failed to load products. Please try again.");
+    } finally { setLoading(false); }
   }, [isLab]);
 
   useEffect(() => { load(); }, [load]);
@@ -125,21 +128,25 @@ export default function InventoryPage() {
 
   const items = isLab ? tests : products;
 
+  const matchesFilter = (item: { status: Product["status"]; flagged?: boolean }) =>
+    filter === "all" || (filter === "flagged" ? !!item.flagged : item.status === filter);
+
   const filteredProducts = products.filter(p => {
-    const matchStatus = filter === "all" || (filter === "flagged" && p.flagged);
     const matchSearch = !search || p.name.toLowerCase().includes(search.toLowerCase()) || p.category.toLowerCase().includes(search.toLowerCase());
-    return matchStatus && matchSearch;
+    return matchesFilter(p) && matchSearch;
   });
 
   const filteredTests = tests.filter(t => {
-    const matchStatus = filter === "all" || (filter === "flagged" && t.flagged);
     const matchSearch = !search || t.name.toLowerCase().includes(search.toLowerCase()) || t.category.toLowerCase().includes(search.toLowerCase());
-    return matchStatus && matchSearch;
+    return matchesFilter(t) && matchSearch;
   });
 
   const counts = {
     all:     items.length,
-    flagged: isLab ? tests.filter(t => t.flagged).length : products.filter(p => p.flagged).length,
+    flagged: items.filter(i => i.flagged).length,
+    approved: items.filter(i => i.status === "approved").length,
+    pending: items.filter(i => i.status === "pending_approval").length,
+    rejected: items.filter(i => i.status === "rejected").length,
   };
 
   if (loading) return (
@@ -194,11 +201,21 @@ export default function InventoryPage() {
               className="bg-[#F5F7FB] text-[#3D4B5A] text-xs font-medium rounded-lg px-3 py-2.5 outline-none border border-transparent focus:border-[#5476FC]/50 hover:bg-[#EBEEF5] transition-colors cursor-pointer"
             >
               <option value="all">{isLab ? `All Tests (${counts.all})` : `All Products (${counts.all})`}</option>
+              <option value="approved">Approved ({counts.approved})</option>
+              <option value="pending_approval">Pending ({counts.pending})</option>
+              <option value="rejected">Rejected ({counts.rejected})</option>
               <option value="flagged">Flagged ({counts.flagged})</option>
             </select>
           </div>
         </div>
       </div>
+
+      {loadError && (
+        <div className="mb-6 px-4 py-3 bg-[#FEE2E2] border border-[#FCA5A5] rounded-xl text-sm text-[#F25252] flex items-center justify-between">
+          <span>{loadError}</span>
+          <button onClick={() => { setLoading(true); load(); }} className="text-xs font-semibold underline">Retry</button>
+        </div>
+      )}
 
       {/* Items grid */}
       {(isLab ? filteredTests.length === 0 : filteredProducts.length === 0) ? (
@@ -237,7 +254,7 @@ export default function InventoryPage() {
                 <p className="text-[11px] text-[#676E76] mt-0.5 uppercase tracking-wider">{test.category}</p>
 
                 <div className="mt-3 mb-1">
-                  <span className="text-lg font-semibold text-[#5476FC]">{formatCurrency(test.price.toFixed(2), currency)}</span>
+                  <span className="text-lg font-semibold text-[#5476FC]">{formatCurrency(Number(test.price ?? 0).toFixed(2), currency)}</span>
                 </div>
 
                 <button
@@ -299,7 +316,7 @@ export default function InventoryPage() {
                 <p className="text-[11px] text-[#676E76] mt-0.5 uppercase tracking-wider">{product.category}</p>
 
                 <div className="mt-3 mb-1">
-                  <span className="text-lg font-semibold text-[#5476FC]">{formatCurrency(product.price.toFixed(2), currency)}</span>
+                  <span className="text-lg font-semibold text-[#5476FC]">{formatCurrency(Number(product.price ?? 0).toFixed(2), currency)}</span>
                 </div>
 
                 <button
@@ -336,5 +353,17 @@ export default function InventoryPage() {
       )}
 
     </div>
+  );
+}
+
+export default function InventoryPage() {
+  return (
+    <Suspense fallback={
+      <div className="flex-1 flex items-center justify-center min-h-[60vh]">
+        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#5476FC]" />
+      </div>
+    }>
+      <InventoryContent />
+    </Suspense>
   );
 }

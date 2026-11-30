@@ -1,25 +1,12 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import Session from "supertokens-web-js/recipe/session";
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer,
 } from "recharts";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-
-async function apiFetch(path: string, opts: RequestInit = {}) {
-  const token = await Session.getAccessToken();
-  return fetch(`${API_URL}${path}`, {
-    ...opts,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token ?? ""}`,
-      ...(opts.headers ?? {}),
-    },
-  });
-}
+import { useAccountRole } from "@/hooks/useAccountRole";
+import { apiFetch } from "@/lib/apiFetch";
 
 function CustomTooltip({ active, payload, label }: any) {
   if (!active || !payload?.length) return null;
@@ -42,6 +29,9 @@ function CustomTooltip({ active, payload, label }: any) {
 }
 
 export default function AnalyticsPage() {
+  const { role } = useAccountRole();
+  const isLab = role === "lab";
+
   const [stats, setStats] = useState<{ averageRating: number, totalReviews: number, history: any[] }>({
     averageRating: 0,
     totalReviews: 0,
@@ -51,7 +41,7 @@ export default function AnalyticsPage() {
 
   const load = useCallback(async () => {
     try {
-      const res = await apiFetch("/api/feedback/pharmacy/stats");
+      const res = await apiFetch(`/api/feedback/${isLab ? "lab" : "pharmacy"}/stats`);
       if (res.ok) {
         const data = await res.json();
         setStats(data);
@@ -61,7 +51,7 @@ export default function AnalyticsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isLab]);
 
   useEffect(() => {
     load();
@@ -143,7 +133,7 @@ export default function AnalyticsPage() {
         {stats.history.length === 0 ? (
           <div className="py-20 flex flex-col items-center justify-center text-center">
             <p className="font-medium text-[#24292E] mb-1">No rating history yet</p>
-            <p className="text-xs text-[#676E76]">Once patients review your pharmacy, trends will appear here.</p>
+            <p className="text-xs text-[#676E76]">Once patients review your {isLab ? "lab" : "pharmacy"}, trends will appear here.</p>
           </div>
         ) : (
           <div className="h-[280px] w-full">
@@ -162,7 +152,9 @@ export default function AnalyticsPage() {
                   tick={{ fill: "#94a3b8", fontSize: 12, fontFamily: "Outfit" }}
                   dy={8}
                   tickFormatter={(val) => {
-                    const d = new Date(val + "-01");
+                    const [y, m] = String(val).split("-").map(Number);
+                    if (!y || !m) return String(val);
+                    const d = new Date(y, m - 1, 1);
                     return d.toLocaleDateString("en-US", { month: "short", year: "2-digit" });
                   }}
                 />

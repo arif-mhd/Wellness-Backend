@@ -1,13 +1,13 @@
 "use client";
 
-import { useState, Suspense } from "react";
+import { useState, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import logoImg from "@/assets/images/wellness_logo.png";
 import { useBranding } from "@/components/BrandingContext";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
 
 // useSearchParams() opts a component out of static prerendering, so the part
 // that reads it lives below a Suspense boundary (see the default export) —
@@ -16,7 +16,11 @@ function ResetPasswordContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const branding = useBranding();
-  const email = searchParams.get("email") ?? "";
+  const email = (searchParams.get("email") ?? "").trim().toLowerCase();
+
+  useEffect(() => {
+    if (!email) router.replace("/auth/forgot-password");
+  }, [email, router]);
 
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");

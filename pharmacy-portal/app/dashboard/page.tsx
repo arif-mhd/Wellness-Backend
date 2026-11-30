@@ -2,7 +2,6 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import Session from "supertokens-web-js/recipe/session";
 import Link from "next/link";
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip,
@@ -11,21 +10,7 @@ import {
 import { useAccountRole } from "@/hooks/useAccountRole";
 import { useCountryConfig } from "@/components/CountryConfigContext";
 import { formatCurrency } from "@/lib/currency";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-
-
-async function apiFetch(path: string, opts: RequestInit = {}) {
-  const token = await Session.getAccessToken();
-  return fetch(`${API_URL}${path}`, {
-    ...opts,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token ?? ""}`,
-      ...(opts.headers ?? {}),
-    },
-  });
-}
+import { apiFetch } from "@/lib/apiFetch";
 
 interface Product {
   id: string; name: string; category: string; price: number; stock?: number;
@@ -95,15 +80,16 @@ const PRODUCT_STATUS_CONFIG = {
 };
 
 const ORDER_STATUS_CONFIG: Record<string, { bg: string; text: string; dot: string }> = {
-  pending:    { bg: "#FFF4E5", text: "#D97706", dot: "#F59E0B" },
+  prescription_review: { bg: "#FFF4E5", text: "#D97706", dot: "#F59E0B" },
   confirmed:  { bg: "#EEF2FF", text: "#4F46E5", dot: "#6366F1" },
-  processing: { bg: "#EEF2FF", text: "#4F46E5", dot: "#6366F1" },
   shipped:    { bg: "#E0F2FE", text: "#0369A1", dot: "#0EA5E9" },
   delivered:  { bg: "#E2F8EB", text: "#179353", dot: "#179353" },
+  partial:    { bg: "#F3E8FF", text: "#7E22CE", dot: "#9333EA" },
   cancelled:  { bg: "#FEE2E2", text: "#F25252", dot: "#F25252" },
 };
 
 const BOOKING_STATUS_CONFIG: Record<string, { bg: string; text: string; dot: string }> = {
+  pending_doctor_approval: { bg: "#FFF4E5", text: "#D97706", dot: "#F59E0B" },
   awaiting:   { bg: "#FFF4E5", text: "#D97706", dot: "#F59E0B" },
   confirmed:  { bg: "#EEF2FF", text: "#4F46E5", dot: "#6366F1" },
   analyzing:  { bg: "#E0F2FE", text: "#0369A1", dot: "#0EA5E9" },
@@ -112,8 +98,11 @@ const BOOKING_STATUS_CONFIG: Record<string, { bg: string; text: string; dot: str
 };
 
 function StatusBadge({ status, config }: { status: string; config: Record<string, { bg: string; text: string; dot: string }> }) {
-  const c = config[status] ?? config["pending"] ?? Object.values(config)[0];
-  const label = status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, " ");
+  const c = config[status] ?? Object.values(config)[0];
+  const label =
+    status === "prescription_review" ? "Prescription Review"
+    : status === "pending_doctor_approval" ? "Pending Doctor"
+    : status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, " ");
   return (
     <span
       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium tracking-[-0.22px]"
@@ -212,14 +201,17 @@ export default function DashboardPage() {
     ? tests.filter(t => t.status === "pending_approval").length
     : products.filter(p => p.status === "pending_approval").length;
 
-  /* total order/booking value */
+  /* total order/booking value (exclude cancelled/rejected) */
+  const activeOrders = orders.filter(o => o.status !== "cancelled");
+  const activeBookings = bookings.filter(b => b.status !== "cancelled" && b.status !== "rejected");
+
   const totalRevenue = isLab
-    ? bookings.reduce((s, b) => s + (b.payment_amount ?? 0), 0)
-    : orders.reduce((s, o) => s + (o.total_amount ?? 0), 0);
+    ? activeBookings.reduce((s, b) => s + (b.payment_amount ?? 0), 0)
+    : activeOrders.reduce((s, o) => s + (o.total_amount ?? 0), 0);
 
   const chartSource = isLab
-    ? bookings.map(b => ({ createdAt: b.createdAt, total_amount: b.payment_amount ?? 0 }))
-    : orders;
+    ? activeBookings.map(b => ({ createdAt: b.createdAt, total_amount: b.payment_amount ?? 0 }))
+    : activeOrders;
 
   if (loading) return (
     <div className="flex-1 flex items-center justify-center min-h-screen">
@@ -295,8 +287,8 @@ export default function DashboardPage() {
           </div>
           <div className="text-[#A0A8B0] text-[11px]">
             {isLab
-              ? `${bookings.filter(b => b.status === "awaiting").length} awaiting`
-              : `${orders.filter(o => o.status === "pending").length} pending dispatch`}
+              ? `${bookings.filter(b => b.status === "awaiting" || b.status === "confirmed").length} awaiting`
+              : `${orders.filter(o => o.status === "confirmed" || o.status === "prescription_review").length} pending dispatch`}
           </div>
         </div>
 
@@ -496,7 +488,7 @@ export default function DashboardPage() {
                     </div>
                     <div className="flex flex-col gap-0.5">
                       <p className="text-[13px] font-medium text-[#24292E] leading-tight">{p.name}</p>
-                      <p className="text-[11px] text-[#676E76]">{p.category} · {formatCurrency(p.price.toFixed(2), currency)}</p>
+                      <p className="text-[11px] text-[#676E76]">{p.category} · {formatCurrency(Number(p.price ?? 0).toFixed(2), currency)}</p>
                     </div>
                   </div>
                   <StatusBadge status={p.status} config={PRODUCT_STATUS_CONFIG} />
@@ -621,7 +613,7 @@ export default function DashboardPage() {
                         {new Date(order.createdAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium text-[#24292E]">
-                        {formatCurrency(order.total_amount.toFixed(2), currency)}
+                        {formatCurrency(Number(order.total_amount ?? 0).toFixed(2), currency)}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-right">
                         <StatusBadge status={order.status} config={ORDER_STATUS_CONFIG} />

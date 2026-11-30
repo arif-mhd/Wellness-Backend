@@ -4,7 +4,7 @@ import { verifySession } from "supertokens-node/recipe/session/framework/express
 import { SessionRequest } from "supertokens-node/framework/express";
 import UserRoles from "supertokens-node/recipe/userroles";
 import { v4 as uuidv4 } from "uuid";
-import { supportContainer, appointmentsContainer, medicineOrdersContainer, patientsContainer, doctorsContainer, pharmaciesContainer, clinicsContainer, notificationsContainer } from "../config/cosmos";
+import { supportContainer, appointmentsContainer, medicineOrdersContainer, patientsContainer, doctorsContainer, pharmaciesContainer, clinicsContainer, labServicesContainer, notificationsContainer } from "../config/cosmos";
 import { sendPushToUser } from "../utils/pushNotifications";
 import { resolveOrgId } from "../utils/orgScope";
 import { uploadBlob, generateSasUrl } from "../config/blob";
@@ -121,6 +121,16 @@ async function getClinicName(clinicId: string): Promise<string> {
   }
 }
 
+async function getLabName(labId: string): Promise<string> {
+  try {
+    const { resource } = await labServicesContainer.item(labId, labId).read();
+    return resource?.name || "Unknown Lab";
+  } catch (err) {
+    console.error(`[support] getLabName(${labId}) error:`, err);
+    return "Unknown Lab";
+  }
+}
+
 // ── Patient routes ────────────────────────────────────────────────────────────
 
 // POST /api/support — patient or doctor creates a ticket
@@ -133,7 +143,12 @@ router.post("/", verifySession(), async (req: SessionRequest, res: Response) => 
     return res.status(400).json({ error: "subject and description are required" });
   }
 
-  const submitterRole = role === "doctor" ? "doctor" : role === "pharmacy" ? "pharmacy" : role === "clinic" ? "clinic" : "patient";
+  const submitterRole =
+    role === "doctor" ? "doctor"
+    : role === "pharmacy" ? "pharmacy"
+    : role === "lab" ? "lab"
+    : role === "clinic" ? "clinic"
+    : "patient";
 
   // Complaints about a doctor, a clinic or an expired product must point at the
   // appointment / order they are about, and that record must belong to this
@@ -295,7 +310,12 @@ router.post("/:ticketId/comments", verifySession(), async (req: SessionRequest, 
   const ticket = resources[0] as any;
   const comment = {
     id: uuidv4(),
-    authorRole: ticket.submitterRole === "doctor" ? "doctor" : ticket.submitterRole === "pharmacy" ? "pharmacy" : ticket.submitterRole === "clinic" ? "clinic" : "patient",
+    authorRole:
+      ticket.submitterRole === "doctor" ? "doctor"
+      : ticket.submitterRole === "pharmacy" ? "pharmacy"
+      : ticket.submitterRole === "lab" ? "lab"
+      : ticket.submitterRole === "clinic" ? "clinic"
+      : "patient",
     message: message.trim(),
     createdAt: new Date().toISOString(),
   };
@@ -403,6 +423,7 @@ router.get("/admin/all", verifySession(), async (req: SessionRequest, res: Respo
       let submitterName = "Unknown";
       if (t.submitterRole === "doctor") submitterName = await getDoctorName(t.patientId);
       else if (t.submitterRole === "pharmacy") submitterName = await getPharmacyName(t.patientId);
+      else if (t.submitterRole === "lab") submitterName = await getLabName(t.patientId);
       else if (t.submitterRole === "clinic") submitterName = await getClinicName(t.patientId);
       else submitterName = await getPatientName(t.patientId);
       return { ...t, patientName: submitterName, submitterName };
@@ -430,6 +451,7 @@ router.get("/admin/:ticketId", verifySession(), async (req: SessionRequest, res:
   let submitterName = "Unknown";
   if (ticket.submitterRole === "doctor") submitterName = await getDoctorName(ticket.patientId);
   else if (ticket.submitterRole === "pharmacy") submitterName = await getPharmacyName(ticket.patientId);
+  else if (ticket.submitterRole === "lab") submitterName = await getLabName(ticket.patientId);
   else if (ticket.submitterRole === "clinic") submitterName = await getClinicName(ticket.patientId);
   else submitterName = await getPatientName(ticket.patientId);
 

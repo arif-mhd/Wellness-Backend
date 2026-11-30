@@ -2,11 +2,12 @@ import { Router, Request, Response, NextFunction } from "express";
 import { v4 as uuidv4 } from "uuid";
 import EmailPassword from "supertokens-node/recipe/emailpassword";
 import UserRoles from "supertokens-node/recipe/userroles";
+import RecipeUserId from "supertokens-node/lib/build/recipeUserId";
 import multer from "multer";
 import { requireRole } from "../middleware/requireRole";
 import { requireFeature } from "../middleware/requireFeature";
 import { labServicesContainer, labTestsContainer, labBookingsContainer, vaccinesContainer, vaccineCatalogContainer, vaccinationBookingsContainer, doctorsContainer, patientsContainer, labTestCatalogContainer, appointmentsContainer } from "../config/cosmos";
-import { uploadBlob, deleteBlob, generateShortLivedSasUrl } from "../config/blob";
+import { uploadBlob, deleteBlob, generateSasUrl, generateShortLivedSasUrl } from "../config/blob";
 import { catalogOwnedFields } from "./adminLabCatalog";
 import { catalogLocks, mergeCatalogContent, TEST_CONTENT_FIELDS, VACCINE_CONTENT_FIELDS } from "../utils/catalogContent";
 import { updateLabBookingWithRetry, LabBookingWriteNotAuthorizedError, LabBookingAlreadyHandledError } from "../utils/labBookingWrite";
@@ -312,11 +313,26 @@ router.get("/me", requireRole("lab"), async (req: SessionRequest, res: Response)
 router.put("/me", requireRole("lab"), async (req: SessionRequest, res: Response) => {
   try {
     const labId = req.session!.getUserId();
-    const { director, name, labLicense, contactNumber, location, manager, operatingHours } = req.body;
+    const { director, name, labLicense, contactNumber, location, manager, operatingHours, bankDetails } = req.body;
     const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : req.body.email;
 
     const { resource: existing } = await labServicesContainer.item(labId, labId).read();
     if (!existing) { res.status(404).json({ error: "Lab not found" }); return; }
+
+    if (email && email !== existing.email) {
+      const updateRes = await EmailPassword.updateEmailOrPassword({
+        recipeUserId: new RecipeUserId(labId),
+        email,
+      });
+      if (updateRes.status === "EMAIL_ALREADY_EXISTS_ERROR") {
+        res.status(409).json({ error: "An account with this email already exists." });
+        return;
+      }
+      if (updateRes.status !== "OK") {
+        res.status(400).json({ error: "Invalid email address." });
+        return;
+      }
+    }
 
     const updated = {
       ...existing,
@@ -328,6 +344,7 @@ router.put("/me", requireRole("lab"), async (req: SessionRequest, res: Response)
       ...(location !== undefined && { location }),
       ...(manager !== undefined && { manager }),
       ...(operatingHours !== undefined && { operatingHours }),
+      ...(bankDetails !== undefined && { bankDetails }),
       updatedAt: new Date().toISOString(),
     };
 
@@ -469,13 +486,34 @@ router.post("/my-tests", requireRole("lab"), upload.single("image"), async (req:
       if (dupes.length) { res.status(409).json({ error: "You already offer this test." }); return; }
     }
 
-    if ((!catalog && (!name || !category)) || price == null) {
+    if ((!catalog && (!name || !category)) || price == null || price === "") {
       res.status(400).json({ error: catalog ? "price is required" : "name, category, and price are required" });
+      return;
+    }
+    const parsedPrice = parseFloat(price);
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      res.status(400).json({ error: "price must be a valid non-negative number" });
+      return;
+    }
+    const parsedTurnaround =
+      turnaround_hours !== undefined && turnaround_hours !== null && turnaround_hours !== ""
+        ? Number(turnaround_hours)
+        : null;
+    if (parsedTurnaround !== null && (!Number.isFinite(parsedTurnaround) || parsedTurnaround < 0)) {
+      res.status(400).json({ error: "turnaround_hours must be a non-negative number" });
       return;
     }
 
     const { resource: labDoc } = await labServicesContainer.item(labId, labId).read();
     const isOnboarded = labDoc?.status === "approved";
+
+    let imageUrl: string | null = null;
+    if (req.file) {
+      const ext = req.file.mimetype.split("/")[1] ?? "jpg";
+      const blobPath = `labs/${labId}/tests/${Date.now()}.${ext}`;
+      await uploadBlob(blobPath, req.file.buffer, req.file.mimetype);
+      imageUrl = generateSasUrl(blobPath, 365);
+    }
 
     const now = new Date().toISOString();
     const testId = `${labId}_${Date.now()}`;
@@ -486,8 +524,9 @@ router.post("/my-tests", requireRole("lab"), upload.single("image"), async (req:
       catalogTestId:            catalog ? catalog.id : null,
       name,
       category,
-      price:                    parseFloat(price),
-      turnaround_hours:         turnaround_hours ?? null,
+      price:                    parsedPrice,
+      turnaround_hours:         parsedTurnaround,
+      imageUrl,
       requires_fasting:         requires_fasting === "true" || requires_fasting === true,
       requires_doctor_approval: requires_doctor_approval === "true" || requires_doctor_approval === true,
       homeVisitAvailable:       homeVisitAvailable === "true" || homeVisitAvailable === true,
@@ -550,6 +589,37 @@ router.put("/my-tests/:testId", requireRole("lab"), upload.single("image"), asyn
     const { resource: labDoc } = await labServicesContainer.item(labId, labId).read();
     const isOnboarded = labDoc?.status === "approved";
 
+    let parsedPrice: number | undefined;
+    if (price !== undefined && price !== null && price !== "") {
+      parsedPrice = parseFloat(price);
+      if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+        res.status(400).json({ error: "price must be a valid non-negative number" });
+        return;
+      }
+    }
+
+    let parsedTurnaround: number | null | undefined;
+    if (turnaround_hours !== undefined) {
+      if (turnaround_hours === null || turnaround_hours === "") {
+        parsedTurnaround = null;
+      } else {
+        const n = Number(turnaround_hours);
+        if (!Number.isFinite(n) || n < 0) {
+          res.status(400).json({ error: "turnaround_hours must be a non-negative number" });
+          return;
+        }
+        parsedTurnaround = n;
+      }
+    }
+
+    let imageUrl = existing.imageUrl ?? null;
+    if (req.file) {
+      const ext = req.file.mimetype.split("/")[1] ?? "jpg";
+      const blobPath = `labs/${labId}/tests/${Date.now()}.${ext}`;
+      await uploadBlob(blobPath, req.file.buffer, req.file.mimetype);
+      imageUrl = generateSasUrl(blobPath, 365);
+    }
+
     // For a catalog-linked test, whatever the admin filled in is authoritative;
     // only the fields the catalog leaves empty may be written by the lab.
     let locks: { values: Record<string, any>; locked: string[] } = { values: {}, locked: [] };
@@ -562,8 +632,9 @@ router.put("/my-tests/:testId", requireRole("lab"), upload.single("image"), asyn
       ...existing,
       ...(name !== undefined && { name }),
       ...(category !== undefined && { category }),
-      ...(price !== undefined && { price: parseFloat(price) }),
-      ...(turnaround_hours !== undefined && { turnaround_hours }),
+      ...(parsedPrice !== undefined && { price: parsedPrice }),
+      ...(parsedTurnaround !== undefined && { turnaround_hours: parsedTurnaround }),
+      imageUrl,
       ...(requires_fasting !== undefined && { requires_fasting: requires_fasting === "true" || requires_fasting === true }),
       ...(requires_doctor_approval !== undefined && { requires_doctor_approval: requires_doctor_approval === "true" || requires_doctor_approval === true }),
       ...(homeVisitAvailable !== undefined && { homeVisitAvailable: homeVisitAvailable === "true" || homeVisitAvailable === true }),
