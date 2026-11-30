@@ -87,6 +87,13 @@ initSuperTokens();
 // ─── 2. Create Express app ───────────────────────────────────────────────────
 const app = express();
 
+// Cloud Run sits exactly one reverse proxy in front of this service. Without
+// this, express-rate-limit can't trust X-Forwarded-For to identify the real
+// caller (and throws ERR_ERL_UNEXPECTED_X_FORWARDED_FOR on every request) —
+// see GET /api/internal/client-ip for a way to confirm how the server is
+// actually resolving the caller's IP.
+app.set("trust proxy", 1);
+
 // CORS must be set up BEFORE the SuperTokens middleware
 app.use(
   cors({

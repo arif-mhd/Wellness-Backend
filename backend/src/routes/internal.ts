@@ -367,4 +367,27 @@ router.post("/sos-checks/sweep", async (req: Request, res: Response) => {
   }
 });
 
+// GET /api/internal/client-ip
+// Diagnostic only — confirms how Express is resolving the caller's IP now
+// that app.set("trust proxy", 1) is configured for Cloud Run's single
+// reverse proxy (see index.ts). Useful for checking the rate limiter is
+// keying requests by the real caller rather than the proxy's own address.
+router.get("/client-ip", async (req: Request, res: Response) => {
+  const secret = process.env.INTERNAL_CRON_SECRET;
+  if (!secret) {
+    res.status(500).json({ error: "INTERNAL_CRON_SECRET not configured" });
+    return;
+  }
+  if (req.headers["x-internal-secret"] !== secret) {
+    res.status(403).json({ error: "Forbidden" });
+    return;
+  }
+
+  res.json({
+    ip: req.ip,
+    ips: req.ips,
+    xForwardedFor: req.headers["x-forwarded-for"] ?? null,
+  });
+});
+
 export default router;

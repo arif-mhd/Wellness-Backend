@@ -4,8 +4,10 @@ import {
   patientsContainer,
   appointmentsContainer,
   doctorsContainer,
+  notificationsContainer,
   queryDocuments,
 } from "../config/cosmos";
+import { sendPushToUser } from "./pushNotifications";
 
 export const SOS_CODE_VALIDITY_MINUTES = 15;
 
@@ -106,4 +108,32 @@ export async function buildSosRecordsPayload(patientId: string) {
     }));
 
   return { profile, visitHistory };
+}
+
+// Lets the patient know the moment their emergency records are opened, and by
+// whom — called right after a real SOS code is successfully verified, from
+// both POST /api/sos/verify (an authenticated Wellness doctor) and POST
+// /api/emergency-access/:id/verify-sos-code (a license-verified external
+// doctor with no Wellness account). Best-effort: a notification failure here
+// must never block the doctor from actually getting the records.
+export async function notifySosRecordAccessed(patientId: string, accessedByLabel: string): Promise<void> {
+  const now = new Date().toISOString();
+  const notification = {
+    id: "notif_" + Date.now().toString(36) + "_" + randomBytes(3).toString("hex"),
+    patientId,
+    profileId: patientId,
+    title: "Your SOS records were accessed",
+    body: `${accessedByLabel} just opened your emergency medical records.`,
+    type: "sos_record_accessed",
+    referenceId: patientId,
+    isRead: false,
+    sentAt: now,
+  };
+
+  try {
+    await notificationsContainer.items.create(notification);
+  } catch (err) {
+    console.error("Failed to create sos_record_accessed notification:", err);
+  }
+  await sendPushToUser(patientId, notification.title, notification.body, { type: notification.type });
 }
