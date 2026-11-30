@@ -141,6 +141,23 @@ export const clinicMessagesContainer: Container = db.container("clinicMessages")
 /** SOS emergency codes — partition key: /patientId (short-lived, single-use access codes) */
 export const sosCodesContainer: Container = db.container("sosCodes");
 
+/** Linked emergency contact relationships — partition key: /requesterId. One
+ *  doc per principal (deterministic id `ecl_<requesterId>`), naming the real
+ *  Wellness account they've asked to act as their emergency contact and
+ *  whether that account has accepted. See routes/emergencyContact.ts. */
+export const emergencyContactLinksContainer: Container = db.container("emergencyContactLinks");
+
+/** Pending remote SOS checks — partition key: /patientId (same convention as
+ *  sosCodes). Created when a patient's accepted emergency contact triggers a
+ *  check on them; auto-escalates into a real sosCodes entry if not cancelled
+ *  within the window — see POST /api/internal/sos-checks/sweep. */
+export const sosChecksContainer: Container = db.container("sosChecks");
+
+/** Audit trail for the no-Wellness-account emergency access portal — one doc
+ *  per attempt (license upload, mock OTP, which SOS code it resolved, if any).
+ *  Partition key: /id, same low-cardinality-log convention as feedback/articles. */
+export const emergencyAccessRequestsContainer: Container = db.container("emergencyAccessRequests");
+
 /** Admin notifications — partition key: /id (synced from real platform events, read-state tracked here) */
 export const adminNotificationsContainer: Container = db.container("adminNotifications");
 
@@ -214,6 +231,9 @@ export async function initCosmosContainers(): Promise<void> {
     { id: "messages",               partitionKey: { paths: ["/conversationId"] } },
     { id: "clinicMessages",         partitionKey: { paths: ["/conversationId"] } },
     { id: "sosCodes",               partitionKey: { paths: ["/patientId"] } },
+    { id: "emergencyContactLinks",  partitionKey: { paths: ["/requesterId"] } },
+    { id: "sosChecks",              partitionKey: { paths: ["/patientId"] } },
+    { id: "emergencyAccessRequests", partitionKey: { paths: ["/id"] } },
     { id: "adminNotifications",     partitionKey: { paths: ["/id"] } },
     { id: "articles",               partitionKey: { paths: ["/id"] } },
     { id: "otpCodes",               partitionKey: { paths: ["/email"] }, defaultTtl: 600 },
