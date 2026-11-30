@@ -57,7 +57,7 @@ export default function Step3BasicDetails({
         Fill in Your Clinic&apos;s Basic Details
       </h2>
       <p className="text-gray-500 text-[0.8rem] md:text-[0.85rem] leading-relaxed mb-8 font-outfit font-light text-center">
-        Tell us a little about your clinic — you&apos;ll add your own personal details next.
+        Check the details we filled in from your licence and add your contact details.
       </p>
 
       <div className="w-full space-y-4 mb-6">
@@ -73,15 +73,19 @@ export default function Step3BasicDetails({
           />
         </div>
 
-        {/* Email (Optional) */}
+        {/* Email — the address the verification code is sent to at the end */}
         <div>
           <input
             type="email"
-            placeholder="Email (optional)"
+            required
+            placeholder="Email*"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="w-full bg-[#f3f4fd] border-0 rounded-xl px-5 py-4 text-sm focus:outline-none focus:ring-2 focus:ring-[#5476FC] transition text-gray-800 placeholder-gray-400 font-outfit"
           />
+          <p className="text-[11px] text-gray-400 font-light mt-1 pl-1">
+            This is your login email. We&apos;ll send a verification code to it as the last step.
+          </p>
         </div>
 
         {/* Phone Number */}
@@ -125,7 +129,7 @@ export default function Step3BasicDetails({
         type="submit"
         className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-[#8AA0FF] to-[#5476FC] text-white py-4 rounded-[0.8rem] font-medium font-outfit text-sm shadow-lg shadow-blue-500/10 transition-all duration-150 select-none cursor-pointer"
       >
-        Submit Details
+        Continue
       </button>
 
       {/* Centered Go Back Button */}

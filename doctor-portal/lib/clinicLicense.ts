@@ -53,6 +53,9 @@ export async function readLicensePublic(file: File, secondaryLabel: string): Pro
     throw new Error("Cannot reach the server. Please check your connection.");
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.error || "Couldn't read the licence. Please try again.");
+  // A failure with no message from our API (e.g. a 404 from a server that
+  // doesn't have the endpoint yet, or a gateway error) — say so, with the code,
+  // rather than a vague "try again".
+  if (!res.ok) throw new Error(data?.error || `Couldn't read the licence (the server answered ${res.status}). Please try again, or contact support if it keeps happening.`);
   return data as ExtractedLicense;
 }

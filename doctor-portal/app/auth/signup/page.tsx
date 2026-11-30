@@ -13,33 +13,35 @@ import { ExtractedLicense, daysUntilDate, licenseDetailsForSave } from "@/lib/cl
 
 // Import modular step components
 import StepLicense from "@/components/auth/StepLicense";
-import Step1VerifyContact from "@/components/auth/Step1VerifyContact";
 import Step2OTPVerify from "@/components/auth/Step2OTPVerify";
 import Step3BasicDetails from "@/components/auth/Step3BasicDetails";
 import Step4CreatePassword from "@/components/auth/Step4CreatePassword";
 import Step5Success from "@/components/auth/Step5Success";
 
-// The licence comes first: it is read and its details prefill the rest of the
-// sign-up, then the clinic proves its contact (email + OTP) and sets a password.
+// The licence comes first: it is read and its details prefill the clinic name
+// on the next step. The email is collected with the basic details, a password
+// is chosen, and the email OTP is the LAST step — the account is only created
+// once the code is verified.
 const STEP_LICENSE = 1;
-const STEP_CONTACT = 2;
-const STEP_OTP = 3;
-const STEP_DETAILS = 4;
-const STEP_PASSWORD = 5;
-const STEP_DONE = 6;
+const STEP_DETAILS = 2;
+const STEP_PASSWORD = 3;
+const STEP_OTP = 4;
+const STEP_DONE = 5;
 
 const TABS = [
   { n: STEP_LICENSE, label: "Upload Licence" },
-  { n: STEP_CONTACT, label: "Verify Email/Phone" },
-  { n: STEP_OTP, label: "OTP Verification" },
   { n: STEP_DETAILS, label: "Basic Details" },
   { n: STEP_PASSWORD, label: "Create Password" },
+  { n: STEP_OTP, label: "OTP Verification" },
 ];
 
 export default function SignupPage() {
   const branding = useBranding();
   const [step, setStep] = useState(STEP_LICENSE);
-  const [emailOrPhone, setEmailOrPhone] = useState("");
+  // True once the code for the current email has been verified. If account
+  // creation then fails (network, etc.), Verify OTP just retries creation
+  // instead of asking for a new code.
+  const [otpVerified, setOtpVerified] = useState(false);
   const [otp1, setOtp1] = useState("");
   const [otp2, setOtp2] = useState("");
   const [otp3, setOtp3] = useState("");
@@ -70,6 +72,15 @@ export default function SignupPage() {
   const [timeLeft, setTimeLeft] = useState(600); // 10 minutes
 
   const router = useRouter();
+
+  // The address the code is sent to and the account is created with.
+  const verifyEmail = email.trim().toLowerCase();
+
+  // Changing the email invalidates any code already verified for the old one.
+  const handleEmailChange = (value: string) => {
+    setEmail(value);
+    setOtpVerified(false);
+  };
 
   // Countdown timer for OTP
   useEffect(() => {
@@ -111,11 +122,12 @@ export default function SignupPage() {
       const res = await fetch(`${API_URL}/api/otp/send`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: emailOrPhone.trim().toLowerCase() }),
+        body: JSON.stringify({ email: verifyEmail }),
       });
       const data = await res.json();
       if (res.ok) {
         setTimeLeft(600);
+        setOtpVerified(false);
         setOtp1(""); setOtp2(""); setOtp3(""); setOtp4(""); setOtp5(""); setOtp6("");
         document.getElementById("otp-1")?.focus();
       } else if (res.status === 429) {
@@ -162,37 +174,46 @@ export default function SignupPage() {
       return;
     }
     setError("");
-    setStep(STEP_CONTACT);
+    setStep(STEP_DETAILS);
   };
 
-  // Contact step: send OTP to email
-  const handleContactSubmit = async (e: React.FormEvent) => {
+  // Basic Details submission. The email collected here is the one the OTP is
+  // sent to and the account is created with.
+  const handleDetailsSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const value = emailOrPhone.trim();
-    if (!value || !value.includes("@")) {
+    if (!clinicName.trim() || !email.trim() || !phone.trim() || !agreed) {
+      setError("Please complete all required fields and agree to the terms.");
+      return;
+    }
+    if (!email.includes("@")) {
       setError("Please enter a valid email address.");
       return;
     }
     setError("");
+    setStep(STEP_PASSWORD);
+  };
+
+  // Password step → OTP step: send the code to the email from Basic Details.
+  // Done here (not earlier) so the code only goes out once the clinic has
+  // filled in everything else. This is also where an "account already exists"
+  // answer comes back, while the clinic is still able to go back and change
+  // the email.
+  const sendOtpAndContinue = async () => {
     setLoading(true);
     try {
       const res = await fetch(`${API_URL}/api/otp/send`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: value.toLowerCase() }),
+        body: JSON.stringify({ email: verifyEmail }),
       });
       const data = await res.json();
       if (res.ok) {
-        setStep(STEP_OTP);
+        setOtpVerified(false);
         setTimeLeft(600);
         setOtp1(""); setOtp2(""); setOtp3(""); setOtp4(""); setOtp5(""); setOtp6("");
-        // The Basic Details step's own "Email" field defaults to the same
-        // address already verified here, rather than asking for it a second
-        // time — still editable if the clinic wants a different public-facing
-        // contact.
-        setEmail(value.toLowerCase());
+        setStep(STEP_OTP);
       } else if (res.status === 409) {
-        setError("An account with this email already exists. Please log in.");
+        setError("An account with this email already exists. Please log in, or go back and use a different email.");
       } else if (res.status === 429) {
         setError(`Please wait ${data.retryAfter ?? 60}s before requesting a new code.`);
       } else {
@@ -205,60 +226,7 @@ export default function SignupPage() {
     }
   };
 
-  // OTP step: verify the code
-  const handleOtpSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const completeOtp = otp1 + otp2 + otp3 + otp4 + otp5 + otp6;
-    if (completeOtp.length < 6) {
-      setError("Please enter the 6-digit verification code.");
-      return;
-    }
-    setError("");
-    setLoading(true);
-    try {
-      const res = await fetch(`${API_URL}/api/otp/verify`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: emailOrPhone.trim().toLowerCase(), code: completeOtp }),
-      });
-      const data = await res.json();
-      if (data.verified) {
-        setError("");
-        setStep(STEP_DETAILS);
-      } else {
-        switch (data.reason) {
-          case "INVALID_CODE":
-            setError(data.attemptsLeft > 0 ? `Incorrect code. ${data.attemptsLeft} attempt${data.attemptsLeft === 1 ? "" : "s"} remaining.` : "Incorrect code.");
-            break;
-          case "EXPIRED":
-            setError("Code has expired. Click Resend OTP to get a new one.");
-            break;
-          case "TOO_MANY_ATTEMPTS":
-            setError("Too many incorrect attempts. Please request a new code.");
-            break;
-          default:
-            setError("Verification failed. Please try again.");
-        }
-      }
-    } catch {
-      setError("Cannot reach the server. Please check your connection.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Basic Details Submission
-  const handleDetailsSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!clinicName.trim() || !phone.trim() || !agreed) {
-      setError("Please complete all required fields and agree to the terms.");
-      return;
-    }
-    setError("");
-    setStep(STEP_PASSWORD);
-  };
-
-  // Password Creation & Registration Submit
+  // Password step submission: validate, then send the verification code.
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
@@ -271,12 +239,59 @@ export default function SignupPage() {
       setError("Password must be at least 8 characters.");
       return;
     }
+    await sendOtpAndContinue();
+  };
 
-    // Use the email collected on the Basic Details step; fall back to
-    // emailOrPhone from the contact step
-    const registrationEmail = email.trim() || emailOrPhone.trim();
-
+  // OTP step (the last one): verify the code, then create the account. If the
+  // code is already verified (account creation failed last time), this just
+  // retries the creation.
+  const handleOtpSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
     setLoading(true);
+    try {
+      if (!otpVerified) {
+        const completeOtp = otp1 + otp2 + otp3 + otp4 + otp5 + otp6;
+        if (completeOtp.length < 6) {
+          setError("Please enter the 6-digit verification code.");
+          return;
+        }
+        const res = await fetch(`${API_URL}/api/otp/verify`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: verifyEmail, code: completeOtp }),
+        });
+        const data = await res.json();
+        if (!data.verified) {
+          switch (data.reason) {
+            case "INVALID_CODE":
+              setError(data.attemptsLeft > 0 ? `Incorrect code. ${data.attemptsLeft} attempt${data.attemptsLeft === 1 ? "" : "s"} remaining.` : "Incorrect code.");
+              break;
+            case "EXPIRED":
+              setError("Code has expired. Click Resend OTP to get a new one.");
+              break;
+            case "TOO_MANY_ATTEMPTS":
+              setError("Too many incorrect attempts. Please request a new code.");
+              break;
+            default:
+              setError("Verification failed. Please try again.");
+          }
+          return;
+        }
+        setOtpVerified(true);
+      }
+      await registerAccount();
+    } catch {
+      setError("Cannot reach the server. Please check your connection.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Create the account (needs the email OTP verified above), sign in, and
+  // attach the licence document.
+  const registerAccount = async () => {
+    const registrationEmail = verifyEmail;
     try {
       const res = await fetch(`${API_URL}/api/clinics/register`, {
         method: "POST",
@@ -321,7 +336,6 @@ export default function SignupPage() {
         });
         if (signInResult.status !== "OK") {
           setError("Account created, but automatic sign-in failed. Please log in manually.");
-          setLoading(false);
           return;
         }
 
@@ -339,6 +353,11 @@ export default function SignupPage() {
           }
         }
         setStep(STEP_DONE);
+      } else if (res.status === 403 && data.error === "OTP_NOT_VERIFIED") {
+        // The verified code lapsed (they sat on the OTP step too long) —
+        // they need a fresh one before the account can be created.
+        setOtpVerified(false);
+        setError("Your verification expired. Please request a new code and verify again.");
       } else if (res.status === 409) {
         setError("An account with this email already exists.");
       } else {
@@ -355,8 +374,6 @@ export default function SignupPage() {
       } else {
         setError("Cannot reach the server. Make sure the backend is running.");
       }
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -364,7 +381,7 @@ export default function SignupPage() {
     // Send the clinic owner to complete their own personal profile next —
     // clinicName was already saved at registration, so it isn't (and
     // shouldn't be) prefilled here as if it were the owner's own name.
-    router.push(`/auth/complete-profile?email=${encodeURIComponent(email || emailOrPhone)}`);
+    router.push(`/auth/complete-profile?email=${encodeURIComponent(email)}`);
   };
 
   return (
@@ -404,15 +421,14 @@ export default function SignupPage() {
           <div className="w-full max-w-[900px] border-b border-indigo-100/50 relative flex justify-between items-stretch mb-16 select-none animate-fadeIn">
             {TABS.map((tab) => {
               const active = step === tab.n;
-              // Earlier steps can be revisited; the password step can't be
-              // jumped to, and nothing can be skipped forward.
-              const clickable = tab.n < step && tab.n !== STEP_PASSWORD;
+              // Earlier steps can be revisited; nothing can be skipped forward.
+              const clickable = tab.n < step;
               return (
                 <button
                   key={tab.n}
                   type="button"
                   disabled={!clickable}
-                  onClick={() => clickable && setStep(tab.n)}
+                  onClick={() => { if (clickable) { setError(""); setOtpVerified(false); setStep(tab.n); } }}
                   className={`flex-1 pb-4 flex flex-col items-center gap-1 group relative outline-none transition ${clickable ? "" : "cursor-default"}`}
                 >
                   <div className="flex items-center gap-2">
@@ -462,19 +478,39 @@ export default function SignupPage() {
             />
           )}
 
-          {step === STEP_CONTACT && (
-            <Step1VerifyContact
-              emailOrPhone={emailOrPhone}
-              setEmailOrPhone={setEmailOrPhone}
-              onSubmit={handleContactSubmit}
-              loading={loading}
+          {step === STEP_DETAILS && (
+            <Step3BasicDetails
+              clinicName={clinicName}
+              setClinicName={setClinicName}
+              email={email}
+              setEmail={handleEmailChange}
+              phone={phone}
+              setPhone={setPhone}
+              agreed={agreed}
+              setAgreed={setAgreed}
+              onSubmit={handleDetailsSubmit}
               onGoBack={() => { setError(""); setStep(STEP_LICENSE); }}
+            />
+          )}
+
+          {step === STEP_PASSWORD && (
+            <Step4CreatePassword
+              password={password}
+              setPassword={setPassword}
+              confirmPassword={confirmPassword}
+              setConfirmPassword={setConfirmPassword}
+              loading={loading}
+              onSubmit={handlePasswordSubmit}
+              onGoBack={() => { setError(""); setStep(STEP_DETAILS); }}
+              usernameValue={email}
+              submitLabel="Continue"
+              loadingLabel="Sending code..."
             />
           )}
 
           {step === STEP_OTP && (
             <Step2OTPVerify
-              emailOrPhone={emailOrPhone}
+              emailOrPhone={verifyEmail}
               otp1={otp1}
               otp2={otp2}
               otp3={otp3}
@@ -493,40 +529,10 @@ export default function SignupPage() {
               setOtp5={setOtp5}
               setOtp6={setOtp6}
               onSubmit={handleOtpSubmit}
-              onGoBack={() => setStep(STEP_CONTACT)}
+              onGoBack={() => { setError(""); setOtpVerified(false); setStep(STEP_PASSWORD); }}
               loading={loading}
               onResend={handleResend}
               resending={resending}
-            />
-          )}
-
-          {step === STEP_DETAILS && (
-            <Step3BasicDetails
-              clinicName={clinicName}
-              setClinicName={setClinicName}
-              email={email}
-              setEmail={setEmail}
-              phone={phone}
-              setPhone={setPhone}
-              agreed={agreed}
-              setAgreed={setAgreed}
-              onSubmit={handleDetailsSubmit}
-              onGoBack={() => setStep(STEP_OTP)}
-            />
-          )}
-
-          {step === STEP_PASSWORD && (
-            <Step4CreatePassword
-              password={password}
-              setPassword={setPassword}
-              confirmPassword={confirmPassword}
-              setConfirmPassword={setConfirmPassword}
-              loading={loading}
-              onSubmit={handlePasswordSubmit}
-              onGoBack={() => setStep(STEP_DETAILS)}
-              usernameValue={email || emailOrPhone}
-              submitLabel="Sign Up"
-              loadingLabel="Signing Up..."
             />
           )}
 
