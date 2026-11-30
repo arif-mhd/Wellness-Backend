@@ -12,7 +12,7 @@ import {
   notificationsContainer,
   queryDocuments,
 } from "../config/cosmos";
-import { createSosCode, buildSosRecordsPayload } from "../utils/sosCode";
+import { createSosCode, buildSosRecordsPayload, notifySosRecordAccessed } from "../utils/sosCode";
 import { sendPushToUser } from "../utils/pushNotifications";
 
 const router = Router();
@@ -101,6 +101,10 @@ router.post("/verify", requireRole("doctor"), async (req: SessionRequest, res: R
       res.status(404).json({ error: "Patient not found." });
       return;
     }
+
+    const { resource: doctor } = await doctorsContainer.item(doctorId, doctorId).read().catch(() => ({ resource: undefined as any }));
+    const doctorLabel = doctor?.fullName ? `Dr. ${doctor.fullName}` : "A doctor";
+    await notifySosRecordAccessed(validMatch.patientId, doctorLabel);
 
     res.json({ patientId: validMatch.patientId, reason: validMatch.reason ?? null, ...payload });
   } catch (err) {

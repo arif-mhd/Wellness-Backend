@@ -3,7 +3,7 @@ import multer from "multer";
 import { randomInt, randomBytes } from "crypto";
 import { emergencyAccessRequestsContainer, sosCodesContainer, queryDocuments } from "../config/cosmos";
 import { uploadBlob } from "../config/blob";
-import { buildSosRecordsPayload } from "../utils/sosCode";
+import { buildSosRecordsPayload, notifySosRecordAccessed } from "../utils/sosCode";
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -58,10 +58,14 @@ router.post("/", upload.single("license"), async (req: Request, res: Response) =
     res.status(400).json({ error: "A license file is required." });
     return;
   }
+  const ext = MIME_EXT[file.mimetype];
+  if (!ext) {
+    res.status(400).json({ error: "Please upload a JPEG, PNG, or PDF file." });
+    return;
+  }
 
   try {
     const id = newAccessId();
-    const ext = MIME_EXT[file.mimetype] ?? "bin";
     const blobPath = `emergency-access/${id}/license.${ext}`;
     await uploadBlob(blobPath, file.buffer, file.mimetype);
 
@@ -206,6 +210,10 @@ router.post("/:id/verify-sos-code", async (req: Request, res: Response) => {
       usedSosCodeId: validMatch.id,
       resolvedAt: new Date().toISOString(),
     });
+
+    // Flagged clearly as an unverified, license-only identity — distinct from
+    // the "Dr. X" label a Wellness-authenticated doctor's access gets.
+    await notifySosRecordAccessed(validMatch.patientId, `${request.fullName} (via the emergency access portal, license-verified)`);
 
     res.json({ patientId: validMatch.patientId, reason: validMatch.reason ?? null, ...payload });
   } catch (err) {
