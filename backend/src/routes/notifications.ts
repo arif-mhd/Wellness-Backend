@@ -55,6 +55,9 @@ router.get("/", verifySession(), async (req: SessionRequest, res: Response) => {
       reference_id: doc.referenceId,
       is_read: doc.isRead,
       sent_at: doc.sentAt,
+      accessed_by_name: doc.accessedByName,
+      accessed_by_org: doc.accessedByOrg,
+      access_type: doc.accessType,
     }));
 
     res.json({ notifications: mapped, hasMore });
@@ -101,6 +104,9 @@ router.patch("/:id/read", verifySession(), async (req: SessionRequest, res: Resp
       reference_id: doc.referenceId,
       is_read: doc.isRead,
       sent_at: doc.sentAt,
+      accessed_by_name: doc.accessedByName,
+      accessed_by_org: doc.accessedByOrg,
+      access_type: doc.accessType,
     });
   } catch (err) {
     console.error("Mark notification read error:", err);

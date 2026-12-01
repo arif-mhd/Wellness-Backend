@@ -116,7 +116,12 @@ export async function buildSosRecordsPayload(patientId: string) {
 // /api/emergency-access/:id/verify-sos-code (a license-verified external
 // doctor with no Wellness account). Best-effort: a notification failure here
 // must never block the doctor from actually getting the records.
-export async function notifySosRecordAccessed(patientId: string, accessedByLabel: string): Promise<void> {
+export async function notifySosRecordAccessed(
+  patientId: string,
+  accessedByLabel: string,
+  accessedByOrg: string | null,
+  accessType: "doctor" | "external"
+): Promise<void> {
   const now = new Date().toISOString();
   const notification = {
     id: "notif_" + Date.now().toString(36) + "_" + randomBytes(3).toString("hex"),
@@ -126,6 +131,9 @@ export async function notifySosRecordAccessed(patientId: string, accessedByLabel
     body: `${accessedByLabel} just opened your emergency medical records.`,
     type: "sos_record_accessed",
     referenceId: patientId,
+    accessedByName: accessedByLabel,
+    accessedByOrg,
+    accessType,
     isRead: false,
     sentAt: now,
   };

@@ -42,11 +42,15 @@ function maskPhone(phone: string): string {
 // same response shape; until then the OTP is handed back directly in
 // `devOtpCode` instead of actually being texted.
 router.post("/", upload.single("license"), async (req: Request, res: Response) => {
-  const { fullName, phone } = req.body as { fullName?: string; phone?: string };
+  const { fullName, phone, organization } = req.body as { fullName?: string; phone?: string; organization?: string };
   const file = req.file;
 
   if (!fullName || !fullName.trim()) {
     res.status(400).json({ error: "Full name is required." });
+    return;
+  }
+  if (!organization || !organization.trim()) {
+    res.status(400).json({ error: "Hospital or organization is required." });
     return;
   }
   const digits = (phone ?? "").replace(/\D/g, "");
@@ -77,6 +81,7 @@ router.post("/", upload.single("license"), async (req: Request, res: Response) =
       id,
       fullName: fullName.trim(),
       phone: phone.trim(),
+      organization: organization.trim(),
       licenseFileUrl: blobPath,
       status: "pending_otp" as const,
       otpCode,
@@ -213,7 +218,12 @@ router.post("/:id/verify-sos-code", async (req: Request, res: Response) => {
 
     // Flagged clearly as an unverified, license-only identity — distinct from
     // the "Dr. X" label a Wellness-authenticated doctor's access gets.
-    await notifySosRecordAccessed(validMatch.patientId, `${request.fullName} (via the emergency access portal, license-verified)`);
+    await notifySosRecordAccessed(
+      validMatch.patientId,
+      `${request.fullName} (via the emergency access portal, license-verified)`,
+      request.organization ?? null,
+      "external"
+    );
 
     res.json({ patientId: validMatch.patientId, reason: validMatch.reason ?? null, ...payload });
   } catch (err) {
