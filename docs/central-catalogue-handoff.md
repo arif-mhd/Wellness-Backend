@@ -1,6 +1,6 @@
 # Central medicine catalogue — hand-off
 
-Branch: `feature/central-medicine-catalogue` (backend repo `Wellness-Backend`). The patient app is a separate repo (`Methuselah-Ventures/Wellness`), branch from `chatbot/handoff` there.
+Branch: `feature/central-medicine-catalogue` (backend repo `Wellness-Backend`, contains backend + admin-portal + pharmacy-portal). The patient app is a separate repo (`Methuselah-Ventures/Wellness`), branch `feature/central-catalogue-nearest-pharmacy`.
 
 ## The idea
 
@@ -11,7 +11,7 @@ Branch: `feature/central-medicine-catalogue` (backend repo `Wellness-Backend`). 
 
 Prescription-only items follow the same routing; the existing flow (prescription upload + pharmacy review) is unchanged. Each medicine keeps its `requiresPrescription` flag.
 
-## Already built (backend, commit `f8e210e` + the demo seed)
+## Backend pieces
 
 | Piece | File |
 |---|---|
@@ -60,41 +60,43 @@ All JSON. Roles in brackets.
 - `POST /route-cart` [patient] body `{items:[{catalog_id,quantity}], demoLocation|location}` → `{packages:[{package,distanceKm,items}], outOfStock:[catalogId]}` (preview only)
 - `POST /orders` [patient] — items may now be `{catalog_id, quantity}` plus `demoLocation` or `location:{lat,lng}`. Returns 400 `LOCATION_REQUIRED`, or 409 `OUT_OF_STOCK` with `outOfStock:[...]` (nothing is ordered). Otherwise the normal order, items split per pharmacy.
 
-## Still to build
+## Status: everything in the plan is built — it needs testing
 
-Suggested split so two people don't collide: **Workstream A2** (pharmacy portal, this repo) and **Workstream B** (patient app, other repo). Workstream A1 (admin portal) is finished. They only meet at the API above.
+All three workstreams are implemented and typecheck, but **none of the UI has been clicked through in a browser or run on a device**, and the database layer has no automated tests. What is left is verification, hardening and a few decisions.
 
-### A1. Admin portal — DONE
-Built and typechecked, **not yet browser-tested** (the first person to run it should click through: add a medicine, edit a price, import `CSV_TEMPLATE`, then approve/merge/reject a request created from the pharmacy side or via the API). Notes for whoever touches it next:
-- Catalogue import takes **CSV only** (parsed in the browser, `csv.ts`). Excel files must be saved as CSV first; adding real `.xlsx` support there is optional (same library choice as the pharmacy upload, see A2).
-- The list prices are shown in the default org currency (the catalogue is global, not per organisation).
-- `GET /api/admin/catalogue/requests/list` now also returns `pharmacyName` on each request.
-- Not done / optional: pagination (fine up to a few thousand rows), a stock-per-medicine count column, an "undo" for a merged request.
+### What exists beyond the backend
+- **Admin portal** (`admin-portal/`): Medicine Catalog page (table, filters, add/edit/retire, CSV import + template), Medicine Requests inbox (approve at a price / merge with suggested matches / reject with reason), sidebar entries + pending badge.
+- **Pharmacy portal** (`pharmacy-portal/`):
+  - `app/dashboard/stock/page.tsx` "My Stock": upload Excel/CSV (parsed in the browser by `lib/stockFile.ts`, library `read-excel-file`) or PDF/photo (server-side via `POST /api/pharmacy/inventory/read-stock-file`, Gemini), matched medicines are pre-ticked ("Matched from your file" / "Check this" for fuzzy matches), unmatched ones go to a "Not in our catalogue" list with a bulk **Request to add**, then **Save stock** (`PUT /selection`). Shows the pharmacy's requests and their outcome. Warns on unsaved changes.
+  - Sidebar "Add Product" is now "My Stock" for pharmacies (labs unchanged). Inventory/dashboard "Add Product" links point to My Stock for pharmacies.
+  - `components/StockSetupBanner.tsx` on the dashboard: first-run prompt until the pharmacy has ticked something and set a location.
+  - `components/LocationPicker.tsx` (preset areas from `GET /demo-locations` + manual lat/lng) in Settings and in registration; backend stores `coordinates` on the pharmacy (register, `PUT /me`, admin create).
+  - A catalogue-linked product's edit page now says "managed by the admin" instead of offering price/name editing (backend refuses those edits anyway).
+- **Patient app** (`D:\wellness`, branch `feature/central-catalogue-nearest-pharmacy`, built on top of `feature/hide-pharmacy-name`, so it also contains the "no pharmacy name" change):
+  - Medicine list/search/details read `GET /central-catalogue` (+ `/:id`); `utils/deliveryLocation.ts` + `context/DeliveryLocationContext.tsx` hold the delivery area (persisted); `components/medicine/DeliveryLocationPicker.tsx` is on the medicine home, search and checkout.
+  - Cards show **Out of stock** when nobody in range has it.
+  - Checkout calls `POST /route-cart` and groups into Package 1, 2… (no pharmacy names); items nobody stocks are shown in a red box and the Proceed button becomes "Remove unavailable items".
+  - Payment sends catalogue items as `{catalog_id}` plus `demoLocation`; a `409 OUT_OF_STOCK` sends the patient back to the cart. Items added from chat/consultation (not catalogue) keep their product id and travel as one extra package (backend accepts mixed carts).
+  - i18n added in en/ar/es/fr (`deliveryLocation.*`, new `buymedcheckout.*` keys). Arabic/Spanish/French strings were written by Claude — have a native speaker glance at them.
 
-### A2. Pharmacy portal (`pharmacy-portal/`)
-- **Onboarding step "Your stock"**: upload PDF/Excel/CSV.
-  - CSV/Excel: parse in the browser (add a spreadsheet library — avoid the unmaintained `xlsx` package from npm; `exceljs` or similar). Columns: name, strength (optional), form (optional); let the user map columns if headers differ.
-  - PDF: needs a backend endpoint that reads it with Gemini, same pattern as `backend/src/utils/clinicLicense.ts` (`extractLicense`) — returns `rows:[{name,strength,form}]`. Add e.g. `POST /api/pharmacy/inventory/read-stock-file` (multer, rate limited), then feed the rows to `/match`.
-  - Show the **whole catalogue as a checklist**: matched rows pre-ticked (badge "auto-matched" / "check this"), everything else untickable-by-default, searchable. Unmatched file rows go in a "Not in our catalogue" section with a **Request to add** button (bulk) → `POST /requests`. Save → `PUT /selection`.
-  - Prices shown read-only (admin's).
-- Same checklist reachable later from the portal (edit ticks, re-upload).
-- Replace the existing "Add product" form with "Request a medicine" (→ `POST /requests`), and show request status from `GET /requests`. Catalogue-linked rows should hide price/name editing and keep only the in-stock toggle (the backend already refuses the rest).
-- Add a **location** field to pharmacy profile/registration (coordinates, or a dropdown of the demo areas for now). Backend currently reads `coordinates` off the pharmacy doc; `PUT /api/pharmacy/me` and `POST /api/admin/pharmacy` need to accept and validate it (`isLatLng` in `utils/geo.ts`).
+### First thing to do: run it end to end
+1. Backend against a **dev** database, with `GEMINI_API_KEY` set (needed only for PDF/photo reading).
+2. `npx ts-node src/scripts/seedCentralCatalogueDemo.ts --apply` (see below).
+3. Admin portal: add a medicine, edit its price, import `CSV_TEMPLATE`.
+4. Pharmacy portal: log in as a real approved pharmacy, upload a sample file (a CSV is enough), check ticks, request a missing one, save; confirm the admin sees the request and can approve/merge/reject it, and that the pharmacy then has it ticked.
+5. Patient app: run the demo script below.
 
-### B. Patient app (`D:\wellness`, branch from `chatbot/handoff`)
-- Medicine screens read `GET /central-catalogue` instead of `GET /catalogue` (`services/pharmacyService.ts`, `getMedicines`/`getMedicine`; screens under `app/(buy-medicines)/`). Same `Medicine` shape; `pharmacyName` is no longer sent.
-- **Demo location picker** (a small selector on the medicine home/checkout; options from `GET /demo-locations`; persist the choice in context). Pass `demoLocation` on catalogue and order calls. Keep a flag so real GPS can replace it later.
-- Cart: store `catalog_id` (= medicine `id`). `checkout.tsx` currently groups by `pharmacyName` — group from `POST /route-cart` packages instead (Package 1, Package 2…; no pharmacy names).
-- Place order with `{catalog_id, quantity}` items + location. Handle 409 `OUT_OF_STOCK` (show which items; let the patient remove them) and 400 `LOCATION_REQUIRED`.
-- Out-of-stock presentation on cards when `in_stock` is false (already supported by the card component).
-- Add i18n keys to all four locale files (en, ar, es, fr). Doctor-prescribed orders (`POST /api/appointments/:id/order-medicines`, `utils/pharmacyOrders.ts`) still use per-product ids — decide with the team whether to route those too (suggested: yes, later).
-
-### C. Backend leftovers (small)
-- Admin pharmacy create / pharmacy `PUT /me`: accept `coordinates` (see A2).
-- `read-stock-file` PDF endpoint (A2).
-- Tests with a fake Cosmos for `setPharmacySelection`, request create/approve/merge, and price sync (the pure logic is tested; the DB layer and routes are **not** yet).
-- Decide whether pharmacy-side `POST /products` is closed or kept for non-catalogue items; the plan is to route it through requests.
-- Prescription-only edge: admin changing `requiresPrescription` syncs to linked rows (done) but existing open orders keep their own snapshot.
+### Known gaps / decisions for the team
+- **Tests:** `setPharmacySelection`, request create/approve/merge, `syncCatalogToProducts`, and the new routes have no automated tests (need a fake Cosmos; the pure logic — routing, matching, stock-row cleanup — is tested, 60 tests total).
+- **Sample demo files** (`demo-stock.xlsx`, a PDF) are not made yet.
+- **Seeded pharmacies have no logins.** To demo the pharmacy portal you need a real pharmacy account; run `migrateToCentralCatalogue.ts --demo-locations` or set its location in Settings.
+- **Onboarding is a prompt, not a gate:** a newly approved pharmacy sees the dashboard banner, but nothing forces the upload. If a hard gate is wanted, redirect to `/dashboard/stock` until `selected` is non-empty.
+- **Doctor/consultation orders** (`POST /api/appointments/:id/order-medicines`, `utils/pharmacyOrders.ts`) and **chat suggestions** still use per-product ids and are not nearest-pharmacy routed. Suggested follow-up: resolve those to catalogue items and route them too.
+- **Pharmacy `POST /api/pharmacy/products`** (add your own product) still exists in the backend, though the portal no longer links to it for pharmacies; decide whether to remove it.
+- **Catalogue is global**, not per organisation (price shown in the default currency; pharmacy availability is still scoped to the org's pharmacies).
+- **Real GPS** is not implemented: the app sends a preset area id (`demoLocation`). The backend already accepts `location: {lat,lng}`; the app would need location permission + sending coordinates instead.
+- **Excel `.xls`** (old format) is not read; the portal asks for `.xlsx`/CSV. Admin catalogue import is CSV only.
+- The edit page for pharmacies' *legacy* (non-catalogue) products is unchanged.
 
 ## Running the demo data
 
