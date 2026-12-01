@@ -1,0 +1,102 @@
+import { Router, Response } from "express";
+import { SessionRequest } from "supertokens-node/framework/express";
+import { medicineRequestsContainer } from "../config/cosmos";
+import { requireRole } from "../middleware/requireRole";
+import {
+  listCatalog,
+  setPharmacySelection,
+  getPharmacyCatalogIds,
+  createMedicineRequest,
+} from "../services/centralCatalogue";
+import { matchRowsToCatalog, UploadRow } from "../utils/catalogMatching";
+
+const router = Router();
+router.use(requireRole("pharmacy"));
+
+const fail = (res: Response, err: unknown, label: string) => {
+  console.error(label, err);
+  res.status(500).json({ error: "Internal server error" });
+};
+
+// GET /api/pharmacy/inventory/catalogue — the whole central list with this
+// pharmacy's ticks. Prices are the admin's; the pharmacy cannot change them.
+router.get("/catalogue", async (req: SessionRequest, res: Response) => {
+  try {
+    const pharmacyId = req.session!.getUserId();
+    const [catalog, selected] = await Promise.all([listCatalog(), getPharmacyCatalogIds(pharmacyId)]);
+    const picked = new Set(selected);
+    res.json({
+      medicines: catalog.map((m) => ({
+        id: m.id, name: m.name, strength: m.strength, form: m.form, category: m.category,
+        requiresPrescription: m.requiresPrescription, price: m.price, selected: picked.has(m.id),
+      })),
+    });
+  } catch (err) { fail(res, err, "Inventory catalogue error:"); }
+});
+
+// PUT /api/pharmacy/inventory/selection — body { catalogIds: string[] }.
+// The list is the complete set of ticked medicines.
+router.put("/selection", async (req: SessionRequest, res: Response) => {
+  try {
+    const ids = req.body?.catalogIds;
+    if (!Array.isArray(ids) || ids.some((i) => typeof i !== "string")) {
+      res.status(400).json({ error: "catalogIds must be an array of ids." });
+      return;
+    }
+    const result = await setPharmacySelection(req.session!.getUserId(), ids);
+    res.json({ status: "OK", ...result });
+  } catch (err) { fail(res, err, "Inventory selection error:"); }
+});
+
+// POST /api/pharmacy/inventory/match — body { rows: [{name, strength?, form?}] }
+// Takes rows already read from the uploaded file and says which catalogue
+// items they correspond to. Nothing is saved: the pharmacy reviews the ticks
+// first, then saves with PUT /selection.
+router.post("/match", async (req: SessionRequest, res: Response) => {
+  try {
+    const rows: UploadRow[] = Array.isArray(req.body?.rows) ? req.body.rows : [];
+    if (!rows.length) { res.status(400).json({ error: "rows must be a non-empty array." }); return; }
+    if (rows.length > 5000) { res.status(400).json({ error: "At most 5000 rows per upload." }); return; }
+    const catalog = await listCatalog();
+    const results = matchRowsToCatalog(rows, catalog);
+    res.json({
+      matched: results.filter((r) => r.match !== "none"),
+      unmatched: results.filter((r) => r.match === "none").map((r) => r.row),
+    });
+  } catch (err) { fail(res, err, "Inventory match error:"); }
+});
+
+// POST /api/pharmacy/inventory/requests — body { items: [{name, strength?, form?, category?, requiresPrescription?, note?}] }
+router.post("/requests", async (req: SessionRequest, res: Response) => {
+  try {
+    const pharmacyId = req.session!.getUserId();
+    const items: any[] = Array.isArray(req.body?.items) ? req.body.items : [];
+    if (!items.length) { res.status(400).json({ error: "items must be a non-empty array." }); return; }
+    if (items.length > 200) { res.status(400).json({ error: "At most 200 requests at once." }); return; }
+    const outcome = { created: 0, alreadyRequested: 0, alreadyInCatalogue: [] as string[], invalid: 0 };
+    for (const item of items) {
+      if (!item?.name || typeof item.name !== "string" || !item.name.trim()) { outcome.invalid++; continue; }
+      const r = await createMedicineRequest(pharmacyId, item);
+      if (r.kind === "created") outcome.created++;
+      else if (r.kind === "already_requested") outcome.alreadyRequested++;
+      else outcome.alreadyInCatalogue.push(r.catalogId);
+    }
+    res.status(201).json({ status: "OK", ...outcome });
+  } catch (err) { fail(res, err, "Inventory requests error:"); }
+});
+
+// GET /api/pharmacy/inventory/requests — this pharmacy's own requests and their outcome.
+router.get("/requests", async (req: SessionRequest, res: Response) => {
+  try {
+    const pharmacyId = req.session!.getUserId();
+    const { resources } = await medicineRequestsContainer.items
+      .query(
+        { query: "SELECT * FROM c WHERE c.pharmacyId = @p ORDER BY c.createdAt DESC", parameters: [{ name: "@p", value: pharmacyId }] },
+        { partitionKey: pharmacyId }
+      )
+      .fetchAll();
+    res.json({ requests: resources });
+  } catch (err) { fail(res, err, "Inventory requests list error:"); }
+});
+
+export default router;

@@ -81,6 +81,12 @@ export const clinicsContainer: Container = db.container("clinics");
 /** Pharmacy products — partition key: /pharmacyId */
 export const pharmacyProductsContainer: Container = db.container("pharmacyProducts");
 
+/** Central medicine catalogue (admin-owned, admin-priced) — partition key: /id */
+export const catalogMedicinesContainer: Container = db.container("catalogMedicines");
+
+/** Pharmacy requests to add a medicine to the central catalogue — partition key: /pharmacyId */
+export const medicineRequestsContainer: Container = db.container("medicineRequests");
+
 /** Medicine orders — partition key: /patientId */
 export const medicineOrdersContainer: Container = db.container("medicineOrders");
 
@@ -221,6 +227,8 @@ export async function initCosmosContainers(): Promise<void> {
     { id: "pharmacies",         partitionKey: { paths: ["/id"] } },
     { id: "clinics",            partitionKey: { paths: ["/id"] } },
     { id: "pharmacyProducts",   partitionKey: { paths: ["/pharmacyId"] } },
+    { id: "catalogMedicines",   partitionKey: { paths: ["/id"] } },
+    { id: "medicineRequests",   partitionKey: { paths: ["/pharmacyId"] } },
     { id: "medicineOrders",    partitionKey: { paths: ["/patientId"] } },
     { id: "prescriptions",     partitionKey: { paths: ["/patientId"] } },
     { id: "labServices",            partitionKey: { paths: ["/id"] } },

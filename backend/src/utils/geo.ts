@@ -1,0 +1,37 @@
+export interface LatLng {
+  lat: number;
+  lng: number;
+}
+
+export function isLatLng(v: any): v is LatLng {
+  return (
+    !!v &&
+    typeof v.lat === "number" &&
+    typeof v.lng === "number" &&
+    Number.isFinite(v.lat) &&
+    Number.isFinite(v.lng) &&
+    Math.abs(v.lat) <= 90 &&
+    Math.abs(v.lng) <= 180
+  );
+}
+
+// Great-circle distance in kilometres.
+export function haversineKm(a: LatLng, b: LatLng): number {
+  const R = 6371;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+// Demo patient locations — the patient app sends one of these instead of real
+// GPS while DEMO_MODE is on. Coordinates are approximate Dubai areas.
+export const DEMO_LOCATIONS: Record<string, LatLng & { label: string }> = {
+  marina:   { label: "Dubai Marina",   lat: 25.0805, lng: 55.1403 },
+  deira:    { label: "Deira",          lat: 25.2697, lng: 55.3095 },
+  jumeirah: { label: "Jumeirah",       lat: 25.2048, lng: 55.2330 },
+  sharjah:  { label: "Sharjah",        lat: 25.3463, lng: 55.4209 },
+};

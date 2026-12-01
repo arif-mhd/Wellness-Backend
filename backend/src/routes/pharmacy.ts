@@ -647,6 +647,16 @@ router.put(
         return;
       }
 
+      // Items linked to the central catalogue are owned by the admin: name,
+      // price and details come from there. The pharmacy may only flip the
+      // in-stock toggle.
+      if (existing.catalogId) {
+        const onlyStock = { ...existing, ...(inStock !== undefined && { inStock: !(inStock === "false" || inStock === false) }), updatedAt: new Date().toISOString() };
+        await pharmacyProductsContainer.items.upsert(onlyStock);
+        res.json({ status: "OK", product: onlyStock });
+        return;
+      }
+
       // Check pharmacy approval status so edits from onboarded pharmacies stay live
       const { resource: pharmacyDoc } = await pharmaciesContainer.item(pharmacyId, pharmacyId).read();
       const isOnboarded = pharmacyDoc?.status === "approved";

@@ -1,0 +1,127 @@
+import { haversineKm, LatLng } from "./geo";
+
+// Pure nearest-pharmacy selection — no database access, so the routing rules
+// can be unit-tested with plain objects. The DB-facing wrapper lives in
+// centralCatalogue.ts.
+
+export interface CartLine {
+  catalogId: string;
+  quantity: number;
+}
+
+export interface StockOffer {
+  pharmacyId: string;
+  productId: string;
+}
+
+export interface RoutedLine {
+  catalogId: string;
+  productId: string;
+  quantity: number;
+}
+
+export interface RoutedPackage {
+  pharmacyId: string;
+  distanceKm: number | null;
+  lines: RoutedLine[];
+}
+
+export interface RoutingResult {
+  packages: RoutedPackage[];
+  outOfStock: string[];
+}
+
+// How far out a patient's order may be fulfilled from. The search widens in
+// steps (nearby first, then "a little farther"); anything beyond the last ring
+// counts as out of stock.
+export const DEFAULT_RADII_KM = [5, 15, 30, 60];
+
+export interface RoutingInput {
+  lines: CartLine[];
+  /** catalogId -> pharmacies that currently stock it (approved + in stock). */
+  stock: Map<string, StockOffer[]>;
+  /** pharmacyId -> coordinates. A pharmacy with none can never be "near". */
+  pharmacyLocations: Map<string, LatLng>;
+  patient: LatLng;
+  radiiKm?: number[];
+}
+
+function distanceTo(patient: LatLng, pharmacyLocations: Map<string, LatLng>, pharmacyId: string): number | null {
+  const loc = pharmacyLocations.get(pharmacyId);
+  return loc ? haversineKm(patient, loc) : null;
+}
+
+export function routeCart(input: RoutingInput): RoutingResult {
+  const radii = input.radiiKm ?? DEFAULT_RADII_KM;
+  const maxKm = radii[radii.length - 1];
+
+  // Candidate offers per line, nearest first, limited to the widest ring.
+  // Pharmacies without coordinates are skipped: we can't say they're close.
+  const candidates = new Map<string, (StockOffer & { km: number })[]>();
+  for (const line of input.lines) {
+    const offers = (input.stock.get(line.catalogId) ?? [])
+      .map((o) => ({ ...o, km: distanceTo(input.patient, input.pharmacyLocations, o.pharmacyId) }))
+      .filter((o): o is StockOffer & { km: number } => o.km !== null && o.km <= maxKm)
+      .sort((a, b) => a.km - b.km || a.pharmacyId.localeCompare(b.pharmacyId));
+    candidates.set(line.catalogId, offers);
+  }
+
+  const outOfStock = input.lines.filter((l) => !candidates.get(l.catalogId)!.length).map((l) => l.catalogId);
+  const orderable = input.lines.filter((l) => candidates.get(l.catalogId)!.length);
+  if (!orderable.length) return { packages: [], outOfStock };
+
+  // Each line's own nearest pharmacy.
+  const nearest = orderable.map((l) => ({ line: l, offer: candidates.get(l.catalogId)![0] }));
+  const worstNearestKm = Math.max(...nearest.map((n) => n.offer.km));
+
+  // One package is better than several: use the closest pharmacy that holds
+  // every orderable line, as long as it is no farther than the farthest
+  // pharmacy a split order would need anyway.
+  let coverAll: { pharmacyId: string; km: number } | null = null;
+  const firstLineOffers = candidates.get(orderable[0].catalogId)!;
+  for (const offer of firstLineOffers) {
+    const holdsAll = orderable.every((l) => candidates.get(l.catalogId)!.some((o) => o.pharmacyId === offer.pharmacyId));
+    if (holdsAll && (!coverAll || offer.km < coverAll.km)) coverAll = { pharmacyId: offer.pharmacyId, km: offer.km };
+  }
+
+  const packages = new Map<string, RoutedPackage>();
+  const add = (pharmacyId: string, km: number, line: CartLine, productId: string) => {
+    if (!packages.has(pharmacyId)) packages.set(pharmacyId, { pharmacyId, distanceKm: round1(km), lines: [] });
+    packages.get(pharmacyId)!.lines.push({ catalogId: line.catalogId, productId, quantity: line.quantity });
+  };
+
+  if (coverAll && coverAll.km <= worstNearestKm) {
+    for (const l of orderable) {
+      const offer = candidates.get(l.catalogId)!.find((o) => o.pharmacyId === coverAll!.pharmacyId)!;
+      add(offer.pharmacyId, offer.km, l, offer.productId);
+    }
+  } else {
+    for (const { line, offer } of nearest) add(offer.pharmacyId, offer.km, line, offer.productId);
+  }
+
+  return {
+    packages: [...packages.values()].sort((a, b) => (a.distanceKm ?? 0) - (b.distanceKm ?? 0)),
+    outOfStock,
+  };
+}
+
+function round1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+// Matching key for linking a pharmacy's own medicine rows to a catalogue item.
+// Deliberately forgiving about case, spacing and punctuation, but strict about
+// strength — "Paracetamol 500mg" and "Paracetamol 650mg" are different items.
+export function medicineKey(name: string, strength?: string | null): string {
+  const clean = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/(\d)\s+(mg|mcg|g|ml|iu|%)/g, "$1$2")
+      .replace(/[^a-z0-9%.]+/g, " ")
+      .trim()
+      .replace(/\s+/g, " ");
+  const n = clean(name);
+  const s = strength ? clean(strength) : "";
+  // Don't double up when the strength is already part of the name.
+  return s && !n.includes(s) ? `${n} ${s}` : n;
+}
