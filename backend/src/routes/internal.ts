@@ -299,9 +299,12 @@ router.post("/appointments/reconcile-recordings", async (req: Request, res: Resp
 // POST /api/internal/sos-checks/sweep
 // Triggered by Cloud Scheduler, same pattern as appointment-reminders/sweep
 // above — but this one needs a much shorter interval configured (e.g. every
-// 30s) since it's what makes the emergency contact's 2-minute cancel window
-// a real fail-safe rather than something that only fires if the principal's
-// app happens to still be open and running its own timer. Finds every
+// 5-10s) since it's what makes the emergency contact's 15-second cancel
+// window a real fail-safe rather than something that only fires if the
+// principal's app happens to still be open and running its own timer. If the
+// scheduler actually runs less often than the window itself, escalation (and
+// the code reaching the contact) lags behind what the app's countdown shows —
+// worth checking against however it's really configured. Finds every
 // remote SOS check whose window has passed with no cancellation, escalates
 // it into a real SOS code via the exact same createSosCode() self-trigger
 // uses, and tells the contact who triggered it where to find it.

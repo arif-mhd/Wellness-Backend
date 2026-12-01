@@ -188,18 +188,26 @@ router.get("/remote-trigger/active", requireRole("patient"), async (req: Session
   try {
     const { resources } = await sosChecksContainer.items.query(
       {
-        query: "SELECT TOP 1 * FROM c WHERE c.patientId = @pid AND c.status = 'pending' ORDER BY c.createdAt DESC",
+        query: "SELECT TOP 1 * FROM c WHERE c.patientId = @pid ORDER BY c.createdAt DESC",
         parameters: [{ name: "@pid", value: patientId }],
       },
       { partitionKey: patientId }
     ).fetchAll();
 
     const check = resources[0];
-    if (!check || new Date(check.expiresAt).getTime() <= Date.now()) {
-      res.json({ check: null });
+    if (check && check.status === "pending" && new Date(check.expiresAt).getTime() > Date.now()) {
+      res.json({ check: { id: check.id, createdAt: check.createdAt, expiresAt: check.expiresAt } });
       return;
     }
-    res.json({ check: { id: check.id, createdAt: check.createdAt, expiresAt: check.expiresAt } });
+
+    // No pending check — the window may well have already closed by the time
+    // the push was tapped (it's only 15s). Say what actually happened to the
+    // most recent one rather than a blank "no longer active", since a code
+    // may already be sitting with the contact.
+    const recentlyResolved =
+      check && check.status !== "pending" && check.resolvedAt &&
+      Date.now() - new Date(check.resolvedAt).getTime() < 5 * 60 * 1000;
+    res.json({ check: null, lastOutcome: recentlyResolved ? (check.status as "cancelled" | "escalated") : null });
   } catch (err) {
     console.error("Get active SOS check error:", err);
     res.status(500).json({ error: "Internal server error." });
