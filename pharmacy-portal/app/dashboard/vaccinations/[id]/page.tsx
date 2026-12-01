@@ -2,18 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import Session from "supertokens-web-js/recipe/session";
+import { useAccountRole } from "@/hooks/useAccountRole";
 import { useCountryConfig } from "@/components/CountryConfigContext";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-
-async function apiFetch(path: string, opts: RequestInit = {}) {
-  const token = await Session.getAccessToken();
-  return fetch(`${API_URL}${path}`, {
-    ...opts,
-    headers: { Authorization: `Bearer ${token ?? ""}`, ...(opts.headers ?? {}) },
-  });
-}
+import { apiFetch } from "@/lib/apiFetch";
 
 interface Vaccine {
   id: string;
@@ -38,6 +29,8 @@ export default function VaccineDetailPage() {
   const router = useRouter();
   const params = useParams<{ id: string }>();
   const vaccineId = params?.id ?? "";
+  const { role, loading: roleLoading } = useAccountRole();
+  const isLab = role === "lab";
   const { currency } = useCountryConfig();
 
   const [vaccine, setVaccine] = useState<Vaccine | null>(null);
@@ -55,7 +48,8 @@ export default function VaccineDetailPage() {
   const [isActive, setIsActive] = useState(true);
 
   const load = useCallback(async () => {
-    if (!vaccineId) return;
+    if (roleLoading) return;
+    if (!isLab || !vaccineId) { setLoading(false); return; }
     setLoading(true);
     try {
       const res = await apiFetch(`/api/lab/vaccines/${vaccineId}`);
@@ -71,11 +65,15 @@ export default function VaccineDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [vaccineId]);
+  }, [vaccineId, isLab, roleLoading]);
 
   useEffect(() => { load(); }, [load]);
 
   const save = async () => {
+    if (!price.trim()) {
+      setError("Price is required.");
+      return;
+    }
     const p = Number(price);
     if (!Number.isFinite(p) || p < 0) {
       setError("Price must be a valid non-negative number.");
@@ -121,10 +119,21 @@ export default function VaccineDetailPage() {
     }
   };
 
-  if (loading) {
+  if (loading || roleLoading) {
     return (
       <div className="flex-1 flex items-center justify-center min-h-[60vh]">
         <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#5476FC]" />
+      </div>
+    );
+  }
+
+  if (!isLab) {
+    return (
+      <div className="px-8 pb-12 font-outfit select-none animate-fade-in">
+        <div className="bg-white rounded-xl border border-[#EBEEF5] shadow-sm py-20 flex flex-col items-center text-center mt-8">
+          <p className="font-semibold text-[#24292E] mb-1 text-base">Not available</p>
+          <p className="text-sm text-[#676E76]">Vaccinations are managed by lab accounts.</p>
+        </div>
       </div>
     );
   }

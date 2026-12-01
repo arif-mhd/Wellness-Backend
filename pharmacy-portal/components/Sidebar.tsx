@@ -5,8 +5,9 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useSidebar } from "./SidebarContext";
 import { useBranding } from "./BrandingContext";
-import Session, { signOut } from "supertokens-web-js/recipe/session";
+import { signOut } from "supertokens-web-js/recipe/session";
 import { useAccountRole } from "@/hooks/useAccountRole";
+import { apiFetch } from "@/lib/apiFetch";
 
 // ─── Icons (memoised, never recreated) ───────────────────────────────────────
 const HomeIcon = ({ active }: { active: boolean }) => (
@@ -126,11 +127,8 @@ export default function Sidebar() {
   useEffect(() => {
     async function loadProfile() {
       try {
-        const token = await Session.getAccessToken();
-        if (!token) return;
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
         if (isLab) {
-          const res = await fetch(`${apiUrl}/api/lab/me`, { headers: { Authorization: `Bearer ${token}` } });
+          const res = await apiFetch("/api/lab/me");
           if (res.ok) {
             const data = await res.json();
             if (data.lab) {
@@ -139,7 +137,7 @@ export default function Sidebar() {
             }
           }
         } else {
-          const res = await fetch(`${apiUrl}/api/pharmacy/me`, { headers: { Authorization: `Bearer ${token}` } });
+          const res = await apiFetch("/api/pharmacy/me");
           if (res.ok) {
             const data = await res.json();
             if (data.pharmacy) {
@@ -154,6 +152,7 @@ export default function Sidebar() {
   }, [isLab]);
 
   async function handleSignOut() {
+    try { sessionStorage.removeItem("pending_2fa_email"); } catch { /* ignore */ }
     try { await signOut(); } catch { /* ignore */ }
     router.replace("/auth/login");
   }

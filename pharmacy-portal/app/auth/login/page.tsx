@@ -6,8 +6,9 @@ import Link from "next/link";
 import Image from "next/image";
 import logoImg from "@/assets/images/wellness_logo.png";
 import pharmacyPortalImg from "@/assets/images/pharmacy_portal.png";
-import { signIn } from "supertokens-web-js/recipe/emailpassword";
+import { signIn, signOut } from "supertokens-web-js/recipe/emailpassword";
 import { useBranding } from "@/components/BrandingContext";
+import { apiFetch } from "@/lib/apiFetch";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -23,20 +24,48 @@ export default function LoginPage() {
     e.preventDefault();
     setError(""); setLoading(true);
     try {
-      const result = await signIn({ formFields: [{ id: "email", value: email }, { id: "password", value: password }] });
+      const normalizedEmail = email.trim().toLowerCase();
+      const result = await signIn({ formFields: [{ id: "email", value: normalizedEmail }, { id: "password", value: password }] });
       if (result.status === "OK") {
         // Check role
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
-        const Session = (await import("supertokens-web-js/recipe/session")).default;
-        const token = await Session.getAccessToken();
-        const res = await fetch(`${apiUrl}/auth/me`, { headers: { Authorization: `Bearer ${token ?? ""}` } });
+        const res = await apiFetch("/auth/me");
+        if (!res.ok) {
+          setError("Failed to load account profile. Please try again.");
+          return;
+        }
         const data = await res.json();
         const roles: string[] = data.roles ?? [];
-        if (roles.includes("pharmacy") || roles.includes("lab")) router.replace("/dashboard");
-        else if (roles.includes("pharmacy_pending") || roles.includes("lab_pending")) router.replace("/auth/pending");
-        else setError("This account is not a pharmacy or lab account. Please use the correct portal.");
+        if (roles.includes("pharmacy") || roles.includes("lab")) {
+          const isLab = roles.includes("lab");
+          let twoFactorEnabled = false;
+          try {
+            const twoFaRes = await apiFetch(isLab ? "/api/lab/2fa/status" : "/api/pharmacy/2fa/status");
+            if (twoFaRes.ok) {
+              const twoFaData = await twoFaRes.json();
+              twoFactorEnabled = twoFaData.twoFactorEnabled === true;
+            }
+          } catch {
+            // If 2FA check fails transiently, fall through rather than hard-locking.
+          }
+
+          if (twoFactorEnabled) {
+            try { sessionStorage.setItem("pending_2fa_email", normalizedEmail); } catch { /* ignore */ }
+            router.replace(`/auth/two-factor?email=${encodeURIComponent(normalizedEmail)}`);
+            return;
+          }
+          try { sessionStorage.removeItem("pending_2fa_email"); } catch { /* ignore */ }
+          router.replace("/dashboard");
+        } else if (roles.includes("pharmacy_pending") || roles.includes("lab_pending")) {
+          try { sessionStorage.removeItem("pending_2fa_email"); } catch { /* ignore */ }
+          router.replace("/auth/pending");
+        } else {
+          try { await signOut(); } catch { /* ignore */ }
+          setError("This account is not a pharmacy or lab account. Please use the correct portal.");
+        }
       } else if (result.status === "WRONG_CREDENTIALS_ERROR") {
         setError("Invalid email or password.");
+      } else if (result.status === "SIGN_IN_NOT_ALLOWED") {
+        setError(result.reason || "Sign in is not allowed for this account.");
       } else {
         setError("Login failed. Please try again.");
       }

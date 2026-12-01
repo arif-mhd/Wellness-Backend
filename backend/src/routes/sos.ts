@@ -2,25 +2,27 @@ import { Router, Response } from "express";
 import { requireRole } from "../middleware/requireRole";
 import { requireFeature } from "../middleware/requireFeature";
 import { SessionRequest } from "supertokens-node/framework/express";
-import { randomInt, randomBytes } from "crypto";
+import { randomBytes } from "crypto";
 import {
   sosCodesContainer,
+  sosChecksContainer,
+  emergencyContactLinksContainer,
   patientsContainer,
-  appointmentsContainer,
   doctorsContainer,
+  notificationsContainer,
   queryDocuments,
 } from "../config/cosmos";
+import { createSosCode, buildSosRecordsPayload, notifySosRecordAccessed } from "../utils/sosCode";
+import { sendPushToUser } from "../utils/pushNotifications";
 
 const router = Router();
 
-const CODE_VALIDITY_MINUTES = 15;
+// How long the principal has to cancel a contact-triggered check before it
+// auto-escalates into a real SOS code — see POST /internal/sos-checks/sweep.
+const REMOTE_CHECK_WINDOW_MINUTES = 2;
 
-// Uses Node's built-in crypto module (CSPRNG) — NOT Math.random() which is
-// predictable and not suitable for security-sensitive codes.
-function generateSixDigitCode(): string {
-  // crypto.randomInt(min, max) generates a cryptographically secure integer
-  // in the range [min, max). This gives a uniform distribution over 100000–999999.
-  return String(randomInt(100000, 1000000));
+function newNotificationId(): string {
+  return "notif_" + Date.now().toString(36) + "_" + randomBytes(3).toString("hex");
 }
 
 // Derives a priority from the real lifecycle of the SOS code, since no
@@ -48,26 +50,8 @@ router.post("/generate", requireRole("patient"), requireFeature("sos"), async (r
   const { reason } = req.body as { reason?: string };
 
   try {
-    const now = new Date();
-    const expiresAt = new Date(now.getTime() + CODE_VALIDITY_MINUTES * 60 * 1000);
-
-    const sosCode = {
-      id: "sos_" + Date.now().toString(36) + "_" + randomBytes(6).toString("hex"),
-      patientId,
-      code: generateSixDigitCode(),
-      reason: typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 200) : null,
-      createdAt: now.toISOString(),
-      expiresAt: expiresAt.toISOString(),
-      usedAt: null as string | null,
-      usedByDoctorId: null as string | null,
-    };
-
-    await sosCodesContainer.items.create(sosCode);
-
-    res.status(201).json({
-      code: sosCode.code,
-      expiresAt: sosCode.expiresAt,
-    });
+    const { code, expiresAt } = await createSosCode(patientId, typeof reason === "string" ? reason : null);
+    res.status(201).json({ code, expiresAt });
   } catch (err) {
     console.error("Generate SOS code error:", err);
     res.status(500).json({ error: "Internal server error." });
@@ -112,61 +96,199 @@ router.post("/verify", requireRole("doctor"), async (req: SessionRequest, res: R
       usedByDoctorId: doctorId,
     });
 
-    const { resource: patient } = await patientsContainer.item(validMatch.patientId, validMatch.patientId).read();
-    if (!patient) {
+    const payload = await buildSosRecordsPayload(validMatch.patientId);
+    if (!payload) {
       res.status(404).json({ error: "Patient not found." });
       return;
     }
 
-    const profile = {
-      fullName:        patient.fullName       ?? "",
-      email:           patient.email          ?? "",
-      phone:           patient.phone          ?? "",
-      gender:          patient.gender         ?? "",
-      dateOfBirth:     patient.dob            ?? patient.dateOfBirth ?? "",
-      bloodGroup:      patient.bloodGroup     ?? "",
-      height:          patient.height         ?? "",
-      weight:          patient.weight         ?? "",
-      emiratesId:      patient.emiratesId     ?? "",
-      maritalStatus:   patient.maritalStatus  ?? "",
-      location:        patient.location       ?? "",
-      allergies:       patient.allergies      ?? [],
-      medications:     patient.medications    ?? { current: [], past: [] },
-      chronicDiseases: patient.chronicDiseases ?? [],
-      insurance:       patient.insurance      ?? [],
-    };
+    const { resource: doctor } = await doctorsContainer.item(doctorId, doctorId).read().catch(() => ({ resource: undefined as any }));
+    const doctorLabel = doctor?.fullName ? `Dr. ${doctor.fullName}` : "A doctor";
+    await notifySosRecordAccessed(validMatch.patientId, doctorLabel);
 
-    const allAppointments = await queryDocuments<any>(appointmentsContainer, {
-      query: "SELECT * FROM c WHERE c.patientId = @patientId ORDER BY c.scheduledAt DESC",
-      parameters: [{ name: "@patientId", value: validMatch.patientId }],
-    });
-
-    const doctorIds = Array.from(new Set(allAppointments.map((a) => a.doctorId).filter(Boolean)));
-    const doctorNames: Record<string, string> = {};
-    await Promise.all(doctorIds.map(async (did) => {
-      try {
-        const { resource: doc } = await doctorsContainer.item(did, did).read();
-        doctorNames[did] = doc?.fullName ?? "Unknown Doctor";
-      } catch {
-        doctorNames[did] = "Unknown Doctor";
-      }
-    }));
-
-    const visitHistory = allAppointments
-      .filter((a) => a.emr || a.status === "completed")
-      .map((a) => ({
-        appointmentId: a.id,
-        scheduledAt:   a.scheduledAt,
-        status:        a.status,
-        reason:        a.reason ?? "",
-        doctorId:      a.doctorId,
-        doctorName:    doctorNames[a.doctorId] ?? "Unknown Doctor",
-        emr:           a.emr ?? null,
-      }));
-
-    res.json({ patientId: validMatch.patientId, reason: validMatch.reason ?? null, profile, visitHistory });
+    res.json({ patientId: validMatch.patientId, reason: validMatch.reason ?? null, ...payload });
   } catch (err) {
     console.error("Verify SOS code error:", err);
+    res.status(500).json({ error: "Internal server error." });
+  }
+});
+
+// ─── POST /api/sos/remote-trigger ────────────────────────────────────────────
+// An accepted emergency contact starts a check on the principal they're
+// linked to — the second, remote way into the same code system /generate
+// already feeds. Does not generate a real SOS code yet: gives the principal
+// a window to confirm they're fine first (see POST /internal/sos-checks/
+// sweep for what happens if they don't respond in time).
+router.post("/remote-trigger", requireRole("patient"), requireFeature("sos"), async (req: SessionRequest, res: Response) => {
+  const contactId = req.session!.getUserId();
+  const { principalPatientId } = req.body as { principalPatientId?: string };
+
+  if (!principalPatientId || typeof principalPatientId !== "string") {
+    res.status(400).json({ error: "principalPatientId is required." });
+    return;
+  }
+
+  try {
+    const linkId = `ecl_${principalPatientId}`;
+    const { resource: link } = await emergencyContactLinksContainer
+      .item(linkId, principalPatientId)
+      .read()
+      .catch(() => ({ resource: undefined as any }));
+
+    if (!link || link.status !== "accepted" || link.contactPatientId !== contactId) {
+      res.status(403).json({ error: "You are not this patient's accepted emergency contact." });
+      return;
+    }
+
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + REMOTE_CHECK_WINDOW_MINUTES * 60 * 1000);
+    const check = {
+      id: "soschk_" + Date.now().toString(36) + "_" + randomBytes(6).toString("hex"),
+      patientId: principalPatientId,
+      triggeredByContactId: contactId,
+      createdAt: now.toISOString(),
+      expiresAt: expiresAt.toISOString(),
+      status: "pending" as const,
+      sosCodeId: null as string | null,
+      resolvedAt: null as string | null,
+    };
+    await sosChecksContainer.items.create(check);
+
+    const { resource: contact } = await patientsContainer.item(contactId, contactId).read().catch(() => ({ resource: undefined as any }));
+    const contactName = contact?.fullName ?? "Your emergency contact";
+
+    const notification = {
+      id: newNotificationId(),
+      patientId: principalPatientId,
+      profileId: principalPatientId,
+      title: "Are you OK?",
+      body: `${contactName} started an emergency check on you. Open the app to confirm you're fine.`,
+      type: "sos_remote_check",
+      referenceId: check.id,
+      isRead: false,
+      sentAt: now.toISOString(),
+    };
+    await notificationsContainer.items.create(notification);
+    await sendPushToUser(principalPatientId, notification.title, notification.body, { type: notification.type, checkId: check.id });
+
+    res.status(201).json({ checkId: check.id, expiresAt: check.expiresAt });
+  } catch (err) {
+    console.error("Remote SOS trigger error:", err);
+    res.status(500).json({ error: "Internal server error." });
+  }
+});
+
+// ─── GET /api/sos/remote-trigger/active ──────────────────────────────────────
+// The principal's own currently-pending check, if any — lets the warning
+// screen recover its state (and real expiresAt) after an app restart, rather
+// than trusting only its own in-memory countdown, e.g. when reached cold via
+// a tapped push notification.
+router.get("/remote-trigger/active", requireRole("patient"), async (req: SessionRequest, res: Response) => {
+  const patientId = req.session!.getUserId();
+  try {
+    const { resources } = await sosChecksContainer.items.query(
+      {
+        query: "SELECT TOP 1 * FROM c WHERE c.patientId = @pid AND c.status = 'pending' ORDER BY c.createdAt DESC",
+        parameters: [{ name: "@pid", value: patientId }],
+      },
+      { partitionKey: patientId }
+    ).fetchAll();
+
+    const check = resources[0];
+    if (!check || new Date(check.expiresAt).getTime() <= Date.now()) {
+      res.json({ check: null });
+      return;
+    }
+    res.json({ check: { id: check.id, createdAt: check.createdAt, expiresAt: check.expiresAt } });
+  } catch (err) {
+    console.error("Get active SOS check error:", err);
+    res.status(500).json({ error: "Internal server error." });
+  }
+});
+
+// ─── POST /api/sos/remote-trigger/:id/cancel ─────────────────────────────────
+// The principal confirms they're fine. Only while the check is still pending
+// and not yet expired — an expired-but-not-yet-swept check is treated as
+// already escalated from the principal's side, so cancelling is refused
+// rather than silently racing the sweep.
+router.post("/remote-trigger/:id/cancel", requireRole("patient"), async (req: SessionRequest, res: Response) => {
+  const patientId = req.session!.getUserId();
+  const { id } = req.params;
+
+  try {
+    const { resource: check } = await sosChecksContainer.item(id, patientId).read().catch(() => ({ resource: undefined as any }));
+    if (!check || check.patientId !== patientId) {
+      res.status(404).json({ error: "Check not found." });
+      return;
+    }
+    if (check.status !== "pending" || new Date(check.expiresAt).getTime() <= Date.now()) {
+      res.status(409).json({ error: "This check can no longer be cancelled." });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    await sosChecksContainer.items.upsert({ ...check, status: "cancelled", resolvedAt: now });
+
+    const { resource: patient } = await patientsContainer.item(patientId, patientId).read().catch(() => ({ resource: undefined as any }));
+    const patientName = patient?.fullName ?? "They";
+
+    const notification = {
+      id: newNotificationId(),
+      patientId: check.triggeredByContactId,
+      profileId: check.triggeredByContactId,
+      title: "Emergency check cancelled",
+      body: `${patientName} confirmed they're OK.`,
+      type: "sos_check_cancelled",
+      referenceId: check.id,
+      isRead: false,
+      sentAt: now,
+    };
+    await notificationsContainer.items.create(notification);
+    await sendPushToUser(check.triggeredByContactId, notification.title, notification.body, { type: notification.type, checkId: check.id });
+
+    res.json({ status: "OK" });
+  } catch (err) {
+    console.error("Cancel SOS check error:", err);
+    res.status(500).json({ error: "Internal server error." });
+  }
+});
+
+// ─── GET /api/sos/remote-trigger/:id/code ────────────────────────────────────
+// The emergency contact fetches the real SOS code once their check has
+// escalated. The code itself is never put directly in a push notification
+// body (which could surface on a lock screen) — the contact has to open the
+// app and be authenticated as the linked contact to see it.
+router.get("/remote-trigger/:id/code", requireRole("patient"), async (req: SessionRequest, res: Response) => {
+  const contactId = req.session!.getUserId();
+  const { id } = req.params;
+
+  try {
+    const matches = await queryDocuments<any>(sosChecksContainer, {
+      query: "SELECT * FROM c WHERE c.id = @id",
+      parameters: [{ name: "@id", value: id }],
+    });
+    const check = matches[0];
+    if (!check || check.triggeredByContactId !== contactId) {
+      res.status(404).json({ error: "Check not found." });
+      return;
+    }
+    if (check.status !== "escalated" || !check.sosCodeId) {
+      res.status(409).json({ error: "This check has not escalated to a code yet." });
+      return;
+    }
+
+    const { resource: sosCode } = await sosCodesContainer
+      .item(check.sosCodeId, check.patientId)
+      .read()
+      .catch(() => ({ resource: undefined as any }));
+    if (!sosCode) {
+      res.status(404).json({ error: "Code not found." });
+      return;
+    }
+
+    res.json({ code: sosCode.code, expiresAt: sosCode.expiresAt });
+  } catch (err) {
+    console.error("Get SOS check code error:", err);
     res.status(500).json({ error: "Internal server error." });
   }
 });
@@ -223,7 +345,11 @@ router.get("/admin/all", requireRole("admin"), async (_req: SessionRequest, res:
           expiresAt: s.expiresAt,
           usedAt: s.usedAt,
           usedByDoctorId: s.usedByDoctorId,
-          usedByDoctorName: s.usedByDoctorId ? (doctorNames[s.usedByDoctorId] ?? "Unknown Doctor") : null,
+          usedByDoctorName: s.usedByDoctorId
+            ? (doctorNames[s.usedByDoctorId] ?? "Unknown Doctor")
+            : s.usedByExternalAccessId
+              ? "External doctor (license-verified)"
+              : null,
           status,
           priority,
         };

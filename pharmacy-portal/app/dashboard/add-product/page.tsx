@@ -2,12 +2,10 @@
 
 import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import Session from "supertokens-web-js/recipe/session";
 import Link from "next/link";
 import { useAccountRole } from "@/hooks/useAccountRole";
 import { useCountryConfig } from "@/components/CountryConfigContext";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
+import { apiFetch } from "@/lib/apiFetch";
 
 const CATEGORIES = ["OTC", "Prescription", "Supplement", "Medical Device", "Personal Care", "Baby & Mother"];
 const LAB_CATEGORIES = ["Blood Test", "Imaging", "Body Checkup", "Screening Package", "Vitamin Panel", "Hormone Panel", "Allergy Test", "Genetic Test"];
@@ -65,6 +63,8 @@ export default function AddProductPage() {
   const [expiryDate, setExpiryDate]   = useState("");
   const [manufacturer, setManufacturer] = useState("");
   const [strength, setStrength]       = useState("");
+  const [genericName, setGenericName] = useState("");
+  const [brandNames, setBrandNames]   = useState("");
   const [numberOfTablets, setNumberOfTablets] = useState("");
   const [productSummary, setProductSummary] = useState("");
   const [benefits, setBenefits] = useState("");
@@ -96,12 +96,18 @@ export default function AddProductPage() {
     if (!isLab) return;
     (async () => {
       try {
-        const token = await Session.getAccessToken();
-        const res = await fetch(`${API_URL}/api/lab/catalog-tests`, { headers: { Authorization: `Bearer ${token ?? ""}` } });
+        const res = await apiFetch("/api/lab/catalog-tests");
         if (res.ok) setCatalogTests((await res.json()).tests ?? []);
       } catch { /* picker just stays empty — custom tests still work */ }
     })();
   }, [isLab]);
+
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    };
+  }, []);
 
   function handleImageChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -115,40 +121,44 @@ export default function AddProductPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (isLab && selectedCatalog) {
-      if (!price) { setError("Price is required."); return; }
-    } else if (!name || !category || !price) { setError("Name, category and price are required."); return; }
+      if (!price.trim()) { setError("Price is required."); return; }
+    } else if (!name.trim() || !category || !price.trim()) { setError("Name, category and price are required."); return; }
+    const parsedPrice = Number(price);
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      setError("Price must be a valid non-negative number.");
+      return;
+    }
     setError(""); setLoading(true);
     try {
-      const token = await Session.getAccessToken();
       const form = new FormData();
 
       if (isLab && selectedCatalog) {
         form.append("catalogTestId", selectedCatalog.id);
-        form.append("price", price);
+        form.append("price", String(parsedPrice));
         if (turnaroundHours) form.append("turnaround_hours", turnaroundHours);
         form.append("homeVisitAvailable", String(homeVisitAvailable));
         form.append("requires_fasting", String(requiresFasting));
+        if (imageFile) form.append("image", imageFile);
         // Only used by the server for fields the catalog test leaves empty.
         const own = { description, recommendedFor, howItsDone, recommendedFrequency, patientInstructions };
         for (const f of FILLABLE_FIELDS) {
           if (!adminSet(f.key) && own[f.key].trim()) form.append(f.key, own[f.key].trim());
         }
-        const res = await fetch(`${API_URL}/api/lab/my-tests`, {
+        const res = await apiFetch("/api/lab/my-tests", {
           method: "POST",
-          headers: { Authorization: `Bearer ${token ?? ""}` },
           body: form,
         });
         const data = await res.json();
         if (!res.ok) { setError(data.error || "Failed to add test."); return; }
         setItemStatus(data.test?.status ?? "pending_approval");
         setSuccess(true);
-        setTimeout(() => router.replace("/dashboard/inventory"), 2000);
+        redirectTimerRef.current = setTimeout(() => router.replace("/dashboard/inventory"), 2000);
         return;
       }
 
-      form.append("name", name);
+      form.append("name", name.trim());
       form.append("category", category);
-      form.append("price", price);
+      form.append("price", String(parsedPrice));
 
       if (isLab) {
         if (description) form.append("description", description);
@@ -162,16 +172,15 @@ export default function AddProductPage() {
         if (patientInstructions) form.append("patientInstructions", patientInstructions);
         if (imageFile) form.append("image", imageFile);
 
-        const res = await fetch(`${API_URL}/api/lab/my-tests`, {
+        const res = await apiFetch("/api/lab/my-tests", {
           method: "POST",
-          headers: { Authorization: `Bearer ${token ?? ""}` },
           body: form,
         });
         const data = await res.json();
         if (!res.ok) { setError(data.error || "Failed to add test."); return; }
         setItemStatus(data.test?.status ?? "pending_approval");
         setSuccess(true);
-        setTimeout(() => router.replace("/dashboard/inventory"), 2000);
+        redirectTimerRef.current = setTimeout(() => router.replace("/dashboard/inventory"), 2000);
         return;
       }
 
@@ -182,6 +191,8 @@ export default function AddProductPage() {
       if (expiryDate)   form.append("expiryDate", expiryDate);
       if (manufacturer) form.append("manufacturer", manufacturer);
       if (strength)     form.append("strength", strength);
+      if (genericName.trim()) form.append("genericName", genericName.trim());
+      if (brandNames.trim())  form.append("brandNames", brandNames);
       if (numberOfTablets) form.append("numberOfTablets", numberOfTablets);
       if (productSummary) form.append("productSummary", productSummary);
       if (recommendedFor) form.append("recommendedFor", recommendedFor);
@@ -190,16 +201,15 @@ export default function AddProductPage() {
       if (howToUse) form.append("howToUse", howToUse);
       if (imageFile)    form.append("image", imageFile);
 
-      const res = await fetch(`${API_URL}/api/pharmacy/products`, {
+      const res = await apiFetch("/api/pharmacy/products", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token ?? ""}` },
         body: form,
       });
       const data = await res.json();
       if (!res.ok) { setError(data.error || "Failed to add product."); return; }
       setItemStatus(data.product?.status ?? "pending_approval");
       setSuccess(true);
-      setTimeout(() => router.replace("/dashboard/inventory"), 2000);
+      redirectTimerRef.current = setTimeout(() => router.replace("/dashboard/inventory"), 2000);
     } catch { setError("Network error. Please try again."); }
     finally { setLoading(false); }
   }
@@ -525,6 +535,18 @@ export default function AddProductPage() {
                   <input value={strength} onChange={e => setStrength(e.target.value)} placeholder="e.g. 500mg" className={inputCls} />
                 </div>
               </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className={labelCls}>Generic Name</label>
+                  <input value={genericName} onChange={e => setGenericName(e.target.value)} placeholder="e.g. Paracetamol" className={inputCls} />
+                </div>
+                <div>
+                  <label className={labelCls}>Brand Names</label>
+                  <input value={brandNames} onChange={e => setBrandNames(e.target.value)} placeholder="e.g. Panadol, Adol, Calpol" className={inputCls} />
+                </div>
+              </div>
+              <p className="text-[11px] text-[#A0A8B0] -mt-2">Patients can find this product by its generic name or any of these brand names (comma-separated).</p>
 
               <div>
                 <label className={labelCls}>Description</label>

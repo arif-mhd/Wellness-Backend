@@ -3,6 +3,8 @@
 import { useState, useRef } from "react";
 import DoctorLoginButton from "@/components/DoctorLoginButton";
 import { useBranding, useIdentityFields } from "@/components/BrandingContext";
+import { apiFetch } from "@/lib/apiFetch";
+import { ExtractedLicense, EXPIRY_WARNING_DAYS, daysUntilDate, licenseDetailsForSave } from "@/lib/clinicLicense";
 
 interface ClinicCompanyInfoFormProps {
   onSubmit: (data: any) => void;
@@ -22,19 +24,30 @@ interface ClinicCompanyInfoFormProps {
   initialAddress?: string;
   initialPaymentSettings?: string;
   initialBio?: string;
+  /** Require a licence document upload before continuing (default true). */
+  requireLicenseFile?: boolean;
+  /** The clinic already uploaded its licence at sign-up: the number fields are
+   *  prefilled from it, so the document isn't asked for again (it can still be
+   *  replaced). */
+  licenseOnFile?: boolean;
+  /** What was read from the licence already on file (or uploaded earlier in
+   *  this wizard), so going back and forth doesn't lose it. */
+  initialLicenseDetails?: ExtractedLicense | null;
+  /** A licence file picked earlier in this wizard, kept across Back/Continue. */
+  initialLicenseFile?: File | null;
 }
 
 const inputCls =
   "w-full bg-[#F7F8FC] border border-transparent rounded-xl px-5 py-3.5 text-sm focus:outline-none transition-all text-gray-800 placeholder-gray-400 font-outfit";
 
-function VerifyField({
-  placeholder, value, onChange, verified, onVerify,
+// Licence numbers are verified by an admin against the regulator's register
+// after the profile is submitted — there's no instant self-verify here.
+function LicenseField({
+  placeholder, value, onChange,
 }: {
   placeholder: string;
   value: string;
   onChange: (v: string) => void;
-  verified: boolean;
-  onVerify: () => void;
 }) {
   return (
     <div className="relative w-full flex items-center bg-[#F7F8FC] rounded-xl px-5 py-3.5 border border-transparent">
@@ -43,22 +56,8 @@ function VerifyField({
         placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full bg-transparent border-none p-0 text-sm focus:outline-none focus:ring-0 text-gray-800 placeholder-gray-400 font-outfit pr-20"
+        className="w-full bg-transparent border-none p-0 text-sm focus:outline-none focus:ring-0 text-gray-800 placeholder-gray-400 font-outfit"
       />
-      <div className="absolute right-5 top-1/2 -translate-y-1/2 select-none">
-        {verified ? (
-          <span className="flex items-center gap-1.5 text-[0.72rem] font-semibold text-[#5476FC]">
-            <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-              <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-            </svg>
-            VERIFIED
-          </span>
-        ) : (
-          <button type="button" onClick={onVerify} className="text-[0.72rem] font-semibold text-[#5476FC] hover:text-[#3B59E3] tracking-wider transition-colors">
-            VERIFY
-          </button>
-        )}
-      </div>
     </div>
   );
 }
@@ -66,16 +65,15 @@ function VerifyField({
 export default function ClinicCompanyInfoForm({
   onSubmit, onGoBack, branchName, onBranchNameChange, heading,
   initialLicenseNumber = "", initialDohLicense = "", initialAddress = "",
-  initialPaymentSettings = "", initialBio = "",
+  initialPaymentSettings = "", initialBio = "", requireLicenseFile = true,
+  licenseOnFile = false, initialLicenseDetails = null, initialLicenseFile = null,
 }: ClinicCompanyInfoFormProps) {
   const [licenseNumber, setLicenseNumber] = useState(initialLicenseNumber);
-  const [licenseVerified, setLicenseVerified] = useState(false);
   // "DOH License" is a UAE regulator; India's equivalent is the Clinical
   // Establishment License. Both come from the country's clinic identity fields.
   const clinicIdentityFields = useIdentityFields("clinic");
   const licenseLabel = clinicIdentityFields.find((f) => /licen[cs]e/i.test(f.key))?.label ?? "DOH Lic";
   const [dohLicense, setDohLicense] = useState(initialDohLicense);
-  const [dohVerified, setDohVerified] = useState(false);
 
   const [address, setAddress] = useState(initialAddress);
   const [addressProofFile, setAddressProofFile] = useState<File | null>(null);
@@ -88,8 +86,70 @@ export default function ClinicCompanyInfoForm({
 
   const [formError, setFormError] = useState("");
 
+  // License document → auto-read and prefill License Number / regulator
+  // license / Address. The clinic can still edit every field afterwards.
+  const [licenseFile, setLicenseFile] = useState<File | null>(initialLicenseFile);
+  const [licenseReading, setLicenseReading] = useState(false);
+  const [licenseReadError, setLicenseReadError] = useState("");
+  const [licenseExtracted, setLicenseExtracted] = useState<ExtractedLicense | null>(
+    initialLicenseDetails
+      ? { ...initialLicenseDetails, daysUntilExpiry: daysUntilDate(initialLicenseDetails.expiryDate) }
+      : null
+  );
+  const [autoFilled, setAutoFilled] = useState<string[]>([]);
+
   const addressProofRef = useRef<HTMLInputElement>(null);
   const clinicImageRef = useRef<HTMLInputElement>(null);
+  const licenseFileRef = useRef<HTMLInputElement>(null);
+
+  const handleLicenseFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // allow re-selecting the same file after an error
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) { setLicenseReadError("License file must be under 10 MB."); return; }
+
+    setLicenseFile(file);
+    setLicenseReadError("");
+    setLicenseExtracted(null);
+    setAutoFilled([]);
+    setLicenseReading(true);
+
+    try {
+      const form = new FormData();
+      form.append("license", file);
+      form.append("secondaryLabel", licenseLabel);
+      const res = await apiFetch("/api/clinics/extract-license", { method: "POST", body: form });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || "Couldn't read the license. Please fill in the details manually.");
+
+      const extracted = data as ExtractedLicense;
+      if (!extracted.isLicenseDocument) {
+        setLicenseReadError("This doesn't look like a clinic license. Please check the file or fill in the details manually.");
+        return;
+      }
+
+      const filled: string[] = [];
+      if (extracted.licenseNumber) { setLicenseNumber(extracted.licenseNumber); filled.push("License Number"); }
+      if (extracted.secondaryLicense) { setDohLicense(extracted.secondaryLicense); filled.push(licenseLabel); }
+      // Only a real street address — a licence that just names the region
+      // (e.g. "Abu Dhabi") comes back with address null and doesn't overwrite.
+      if (extracted.address) { setAddress(extracted.address); setAddressVerified(false); filled.push("Address"); }
+
+      setLicenseExtracted(extracted);
+      setAutoFilled(filled);
+      if (filled.length === 0) {
+        setLicenseReadError("We couldn't find the license details in this file. Please fill them in manually.");
+      }
+    } catch (err: any) {
+      setLicenseReadError(err?.message || "Couldn't read the license. Please fill in the details manually.");
+    } finally {
+      setLicenseReading(false);
+    }
+  };
+
+  const daysLeft = licenseExtracted?.daysUntilExpiry ?? null;
+  const licenseExpired = daysLeft !== null && daysLeft < 0;
+  const licenseExpiringSoon = daysLeft !== null && daysLeft >= 0 && daysLeft <= EXPIRY_WARNING_DAYS;
 
   const handleVerify = (setter: (v: boolean) => void, val: string, label: string) => {
     if (!val.trim()) { setFormError(`Enter the ${label} first.`); return; }
@@ -119,6 +179,9 @@ export default function ClinicCompanyInfoForm({
     e.preventDefault();
 
     if (onBranchNameChange && !branchName?.trim()) { setFormError("Branch Name is required."); return; }
+    if (requireLicenseFile && !licenseOnFile && !licenseFile) { setFormError("Please upload the clinic's licence document."); return; }
+    if (licenseReading) { setFormError("Please wait — we're still reading your licence."); return; }
+    if (licenseExpired) { setFormError(`This licence expired on ${licenseExtracted?.expiryDate}. Please upload a current licence.`); return; }
     if (!licenseNumber.trim()) { setFormError("License Number is required."); return; }
     if (!dohLicense.trim()) { setFormError(`${licenseLabel} is required.`); return; }
     if (!address.trim()) { setFormError("Address is required."); return; }
@@ -128,6 +191,9 @@ export default function ClinicCompanyInfoForm({
       branchName: onBranchNameChange ? branchName : undefined,
       licenseNumber,
       dohLicense,
+      licenseFile,
+      // What was read from the licence — stored for the admin's review.
+      licenseDetails: licenseDetailsForSave(licenseExtracted),
       address,
       addressProofFile,
       paymentSettings,
@@ -167,14 +233,79 @@ export default function ClinicCompanyInfoForm({
           </div>
         )}
 
+        {/* License upload — auto-reads the details below */}
+        <div className="space-y-2">
+          <div className="text-[0.68rem] text-gray-400 font-light ml-1">{licenseOnFile ? "License" : "Upload License"}{requireLicenseFile && !licenseOnFile ? "*" : ""}</div>
+          <div
+            onClick={() => !licenseReading && licenseFileRef.current?.click()}
+            className={`border-2 border-dashed border-[#C5D3FF] bg-[#F4F7FF]/50 rounded-2xl px-5 py-4 flex items-center gap-3 transition-colors ${licenseReading ? "cursor-wait opacity-80" : "cursor-pointer hover:bg-[#EBEEFF]"}`}
+          >
+            <input type="file" ref={licenseFileRef} onChange={handleLicenseFileChange} accept=".pdf, image/jpeg, image/png, image/jpg, image/webp" className="hidden" />
+            {licenseReading ? (
+              <div className="w-5 h-5 border-2 border-indigo-200 border-t-[#5476FC] rounded-full animate-spin shrink-0" />
+            ) : (
+              <svg className="w-5 h-5 text-[#5476FC] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+              </svg>
+            )}
+            <div className="flex flex-col min-w-0">
+              <span className="text-sm font-semibold text-[#5476FC] truncate">
+                {licenseReading
+                  ? "Reading license…"
+                  : licenseFile
+                    ? licenseFile.name
+                    : licenseOnFile
+                      ? "License uploaded at sign-up"
+                      : "Upload clinic license"}
+              </span>
+              <span className="text-[0.68rem] text-gray-400 font-light">
+                {licenseOnFile && !licenseFile
+                  ? "Click to replace it with a different file."
+                  : "PDF, JPG or PNG — we'll fill in the license details for you."}
+              </span>
+            </div>
+          </div>
+          {licenseReadError && (
+            <p className="text-xs text-amber-600 ml-1">{licenseReadError}</p>
+          )}
+          {autoFilled.length > 0 && (
+            <p className="text-xs text-emerald-600 ml-1">
+              Auto-filled {autoFilled.join(", ")} from your license. Please review before continuing.
+            </p>
+          )}
+          {licenseExtracted && (licenseExtracted.clinicName || licenseExtracted.issuingAuthority || licenseExtracted.expiryDate) && (
+            <div className="text-[0.72rem] text-gray-500 ml-1 space-y-0.5">
+              {licenseExtracted.clinicName && <div>Facility: <span className="text-gray-700">{licenseExtracted.clinicName}</span></div>}
+              {licenseExtracted.ownerNames?.length > 0 && (
+                <div>Owner{licenseExtracted.ownerNames.length > 1 ? "s" : ""}: <span className="text-gray-700">{licenseExtracted.ownerNames.join(", ")}</span></div>
+              )}
+              {licenseExtracted.issuingAuthority && <div>Issued by: <span className="text-gray-700">{licenseExtracted.issuingAuthority}</span></div>}
+              {licenseExtracted.region && <div>Region: <span className="text-gray-700">{licenseExtracted.region}</span></div>}
+              {licenseExtracted.expiryDate && (
+                <div>
+                  Valid until: <span className={licenseExpired ? "text-red-600 font-semibold" : licenseExpiringSoon ? "text-amber-600 font-semibold" : "text-gray-700"}>{licenseExtracted.expiryDate}</span>
+                  {licenseExpired && <span className="text-red-600"> — this licence has expired. Please upload a current one.</span>}
+                  {licenseExpiringSoon && <span className="text-amber-600"> — expires in {daysLeft} day{daysLeft === 1 ? "" : "s"}. Please renew it soon.</span>}
+                </div>
+              )}
+              {!licenseExtracted.address && licenseExtracted.region && (
+                <div className="text-amber-600">The licence only lists the region, so please enter the clinic&apos;s full street address below.</div>
+              )}
+            </div>
+          )}
+          <p className="text-[0.68rem] text-gray-400 font-light ml-1">
+            Our team verifies your licence with the issuing authority before your clinic goes live.
+          </p>
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <div className="text-[0.68rem] text-gray-400 font-light mb-1 ml-1">License Number*</div>
-            <VerifyField placeholder="License Number" value={licenseNumber} onChange={setLicenseNumber} verified={licenseVerified} onVerify={() => handleVerify(setLicenseVerified, licenseNumber, "License Number")} />
+            <LicenseField placeholder="License Number" value={licenseNumber} onChange={setLicenseNumber} />
           </div>
           <div>
             <div className="text-[0.68rem] text-gray-400 font-light mb-1 ml-1">{licenseLabel}*</div>
-            <VerifyField placeholder="DOH License" value={dohLicense} onChange={setDohLicense} verified={dohVerified} onVerify={() => handleVerify(setDohVerified, dohLicense, "DOH License")} />
+            <LicenseField placeholder={licenseLabel} value={dohLicense} onChange={setDohLicense} />
           </div>
         </div>
 

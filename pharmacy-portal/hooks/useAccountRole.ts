@@ -1,9 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useState } from "react";
-import Session from "supertokens-web-js/recipe/session";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
+import { apiFetch } from "@/lib/apiFetch";
 
 export type AccountRole = "pharmacy" | "lab" | null;
 
@@ -16,10 +14,6 @@ export interface AccountRoleState {
 const DEFAULT_STATE: AccountRoleState = { role: null, pending: false, loading: true };
 
 const AccountRoleContext = createContext<AccountRoleState | undefined>(undefined);
-
-async function getAccessToken(): Promise<string> {
-  try { return (await Session.getAccessToken()) ?? ""; } catch { return ""; }
-}
 
 /**
  * Fetches /auth/me once and exposes the logged-in account's business type.
@@ -34,9 +28,7 @@ export function AccountRoleProvider({ children }: { children: React.ReactNode })
     let cancelled = false;
     async function load() {
       try {
-        const res = await fetch(`${API_URL}/auth/me`, {
-          headers: { Authorization: `Bearer ${await getAccessToken()}` },
-        });
+        const res = await apiFetch("/auth/me");
         if (!res.ok) { if (!cancelled) setState({ role: null, pending: false, loading: false }); return; }
         const { roles }: { roles: string[] } = await res.json();
         let role: AccountRole = null;

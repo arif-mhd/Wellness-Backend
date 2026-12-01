@@ -1,21 +1,9 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import Session from "supertokens-web-js/recipe/session";
 import { useAccountRole } from "@/hooks/useAccountRole";
 import { useCountryConfig } from "@/components/CountryConfigContext";
-
-async function pharmacyFetch(path: string, options: RequestInit = {}) {
-  const token = await Session.getAccessToken();
-  return fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001"}${path}`, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token ?? ""}`,
-      ...(options.headers ?? {}),
-    },
-  });
-}
+import { apiFetch as pharmacyFetch } from "@/lib/apiFetch";
 
 // Icons (SVG)
 const UserIcon = () => (
@@ -121,7 +109,7 @@ function GeneralSettings() {
   const { role } = useAccountRole();
   const isLab = role === "lab";
   const basePath = isLab ? "/api/lab/me" : "/api/pharmacy/me";
-  const { countryConfig } = useCountryConfig();
+  const { countryConfig, loaded: countryLoaded } = useCountryConfig();
   // Only pharmacies (not labs) have an identity-doc requirement today — same
   // as the register page, rendered generically off the org's country config.
   const pharmacyIdentityFields = isLab ? [] : countryConfig.identityFields.filter((f) => f.appliesTo === "pharmacy");
@@ -139,7 +127,10 @@ function GeneralSettings() {
     location: "",
     manager: ""
   });
+  const [savedFormData, setSavedFormData] = useState(formData);
   const [identityValues, setIdentityValues] = useState<Record<string, string>>({});
+  const [savedIdentityValues, setSavedIdentityValues] = useState<Record<string, string>>({});
+  const [accountDoc, setAccountDoc] = useState<Record<string, any> | null>(null);
 
   useEffect(() => {
     async function loadProfile() {
@@ -149,7 +140,8 @@ function GeneralSettings() {
           const data = await res.json();
           const account = isLab ? data.lab : data.pharmacy;
           if (account) {
-            setFormData(isLab ? {
+            setAccountDoc(account);
+            const nextForm = isLab ? {
               pharmacyName: account.name ?? "",
               ownerName: account.director ?? "",
               licenseNumber: account.labLicense ?? "",
@@ -165,12 +157,9 @@ function GeneralSettings() {
               phone: account.phone ?? "",
               location: account.location ?? "",
               manager: account.manager ?? ""
-            });
-            setIdentityValues(
-              Object.fromEntries(
-                pharmacyIdentityFields.map((f) => [f.key, (f.storage === "legacy" ? account[f.key] : account.identityDocuments?.[f.key]) ?? ""])
-              )
-            );
+            };
+            setFormData(nextForm);
+            setSavedFormData(nextForm);
           }
         }
       } catch (err) {
@@ -180,27 +169,45 @@ function GeneralSettings() {
       }
     }
     loadProfile();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [basePath, isLab]);
+
+  useEffect(() => {
+    if (!accountDoc || !countryLoaded) return;
+    const fields = isLab ? [] : countryConfig.identityFields.filter((f) => f.appliesTo === "pharmacy");
+    const nextIdentity = Object.fromEntries(
+      fields.map((f) => [f.key, (f.storage === "legacy" ? accountDoc[f.key] : accountDoc.identityDocuments?.[f.key]) ?? ""])
+    );
+    setIdentityValues(nextIdentity);
+    setSavedIdentityValues(nextIdentity);
+  }, [accountDoc, countryConfig, countryLoaded, isLab]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     setFormData(prev => ({ ...prev, [e.target.name]: e.target.value }));
   };
 
   const handleSave = async () => {
+    if (!formData.pharmacyName.trim() || !formData.ownerName.trim() || !formData.licenseNumber.trim() || !formData.email.trim() || !formData.phone.trim()) {
+      setMessage({ type: 'error', text: `${isLab ? "Lab" : "Pharmacy"} name, ${isLab ? "director" : "owner"} name, license, email and phone are required.` });
+      return;
+    }
     setSaving(true);
     setMessage(null);
     try {
       const body = isLab ? {
-        name: formData.pharmacyName,
-        director: formData.ownerName,
-        labLicense: formData.licenseNumber,
-        email: formData.email,
-        contactNumber: formData.phone,
+        name: formData.pharmacyName.trim(),
+        director: formData.ownerName.trim(),
+        labLicense: formData.licenseNumber.trim(),
+        email: formData.email.trim().toLowerCase(),
+        contactNumber: formData.phone.trim(),
         location: formData.location,
         manager: formData.manager,
       } : {
         ...formData,
+        pharmacyName: formData.pharmacyName.trim(),
+        ownerName: formData.ownerName.trim(),
+        licenseNumber: formData.licenseNumber.trim(),
+        email: formData.email.trim().toLowerCase(),
+        phone: formData.phone.trim(),
         ...Object.fromEntries(
           pharmacyIdentityFields.filter((f) => f.storage === "legacy").map((f) => [f.key, identityValues[f.key] || undefined])
         ),
@@ -212,12 +219,20 @@ function GeneralSettings() {
         method: "PUT",
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error("Failed to save");
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error || "Failed to save");
+      }
+      const d = await res.json().catch(() => ({}));
+      const updatedAccount = isLab ? d.lab : d.pharmacy;
+      if (updatedAccount) setAccountDoc(updatedAccount);
+      setSavedFormData(formData);
+      setSavedIdentityValues(identityValues);
       setMessage({ type: 'success', text: `${isLab ? "Lab" : "Pharmacy"} information updated successfully!` });
       setIsEditing(false);
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      setMessage({ type: 'error', text: 'Failed to update information. Please try again.' });
+      setMessage({ type: 'error', text: err?.message || 'Failed to update information. Please try again.' });
     } finally {
       setSaving(false);
     }
@@ -310,6 +325,8 @@ function GeneralSettings() {
           <div className="pt-4 flex justify-end gap-3">
             <button 
               onClick={() => {
+                setFormData(savedFormData);
+                setIdentityValues(savedIdentityValues);
                 setIsEditing(false);
                 setMessage(null);
               }} 
@@ -575,34 +592,142 @@ function ClinicAffiliationSettings() {
 }
 
 function PayoutSettings() {
+  const { role } = useAccountRole();
+  const isLab = role === "lab";
+  const basePath = isLab ? "/api/lab/me" : "/api/pharmacy/me";
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
+  const [bankDetails, setBankDetails] = useState({
+    bankName: "",
+    accountHolderName: "",
+    ibanOrAccountNumber: "",
+    swiftCode: "",
+  });
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await pharmacyFetch(basePath);
+        if (res.ok) {
+          const data = await res.json();
+          const account = isLab ? data.lab : data.pharmacy;
+          if (account?.bankDetails) {
+            setBankDetails({
+              bankName: account.bankDetails.bankName ?? "",
+              accountHolderName: account.bankDetails.accountHolderName ?? "",
+              ibanOrAccountNumber: account.bankDetails.ibanOrAccountNumber ?? "",
+              swiftCode: account.bankDetails.swiftCode ?? "",
+            });
+          }
+        }
+      } catch (err) {
+        console.error("Failed to load payout details", err);
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [basePath, isLab]);
+
+  const handleSave = async () => {
+    if (!bankDetails.bankName.trim() || !bankDetails.accountHolderName.trim() || !bankDetails.ibanOrAccountNumber.trim()) {
+      setMessage({ type: 'error', text: 'Bank name, account holder name, and IBAN / account number are required.' });
+      return;
+    }
+    setSaving(true);
+    setMessage(null);
+    try {
+      const res = await pharmacyFetch(basePath, {
+        method: "PUT",
+        body: JSON.stringify({
+          bankDetails: {
+            bankName: bankDetails.bankName.trim(),
+            accountHolderName: bankDetails.accountHolderName.trim(),
+            ibanOrAccountNumber: bankDetails.ibanOrAccountNumber.trim(),
+            swiftCode: bankDetails.swiftCode.trim(),
+          },
+        }),
+      });
+      if (!res.ok) throw new Error("Failed to save");
+      setMessage({ type: 'success', text: 'Banking details updated successfully!' });
+    } catch {
+      setMessage({ type: 'error', text: 'Failed to update banking details. Please try again.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="animate-in fade-in duration-300 flex items-center justify-center h-48">
+        <div className="w-8 h-8 border-4 border-[#5476FC]/30 border-t-[#5476FC] rounded-full animate-spin"></div>
+      </div>
+    );
+  }
+
   return (
     <div className="animate-in fade-in duration-300">
       <h2 className="text-[#24292E] font-semibold text-[18px] tracking-[-0.36px] mb-6 border-b border-[#EBEEF5] pb-3">Payout & Banking Details</h2>
+
+      {message && (
+        <div className={`p-4 rounded-xl mb-6 text-[13px] font-medium flex items-center gap-3 ${message.type === 'success' ? 'bg-[#E2F8EB] text-[#179353] border border-[#179353]/20' : 'bg-[#FEE2E2] text-[#F25252] border border-[#FCA5A5]'}`}>
+          {message.text}
+        </div>
+      )}
       
       <div className="space-y-5 max-w-2xl">
         <div className="space-y-2">
           <label className={labelCls}>Bank Name</label>
-          <input type="text" placeholder="e.g. your bank's name" className={inputCls} />
+          <input
+            type="text"
+            value={bankDetails.bankName}
+            onChange={(e) => setBankDetails((prev) => ({ ...prev, bankName: e.target.value }))}
+            placeholder="e.g. your bank's name"
+            className={inputCls}
+          />
         </div>
 
         <div className="space-y-2">
           <label className={labelCls}>Account Holder Name</label>
-          <input type="text" placeholder="e.g. Al Shifa Pharmacy LLC" className={inputCls} />
+          <input
+            type="text"
+            value={bankDetails.accountHolderName}
+            onChange={(e) => setBankDetails((prev) => ({ ...prev, accountHolderName: e.target.value }))}
+            placeholder="e.g. Al Shifa Pharmacy LLC"
+            className={inputCls}
+          />
         </div>
 
         <div className="space-y-2">
           <label className={labelCls}>IBAN / Account Number</label>
-          <input type="text" placeholder="Bank account or IBAN number" className={inputCls} />
+          <input
+            type="text"
+            value={bankDetails.ibanOrAccountNumber}
+            onChange={(e) => setBankDetails((prev) => ({ ...prev, ibanOrAccountNumber: e.target.value }))}
+            placeholder="Bank account or IBAN number"
+            className={inputCls}
+          />
         </div>
 
         <div className="space-y-2">
           <label className={labelCls}>SWIFT / BIC Code</label>
-          <input type="text" placeholder="e.g. EBIZAEAD" className={inputCls} />
+          <input
+            type="text"
+            value={bankDetails.swiftCode}
+            onChange={(e) => setBankDetails((prev) => ({ ...prev, swiftCode: e.target.value }))}
+            placeholder="e.g. EBIZAEAD"
+            className={inputCls}
+          />
         </div>
 
         <div className="pt-4 flex justify-end">
-          <button className="px-6 py-3 rounded-xl bg-gradient-to-b from-[#8AA0FF] to-[#5476FC] text-white font-medium text-[13px] shadow-[0_4px_10px_rgba(84,118,252,0.25)] hover:shadow-[0_6px_14px_rgba(84,118,252,0.35)] transition-all">
-            Update Banking Details
+          <button
+            onClick={handleSave}
+            disabled={saving}
+            className="px-6 py-3 rounded-xl bg-gradient-to-b from-[#8AA0FF] to-[#5476FC] text-white font-medium text-[13px] shadow-[0_4px_10px_rgba(84,118,252,0.25)] hover:shadow-[0_6px_14px_rgba(84,118,252,0.35)] transition-all disabled:opacity-60"
+          >
+            {saving ? 'Saving...' : 'Update Banking Details'}
           </button>
         </div>
       </div>

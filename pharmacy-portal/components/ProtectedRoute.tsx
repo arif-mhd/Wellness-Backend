@@ -8,6 +8,7 @@ import { useAccountRole } from "@/hooks/useAccountRole";
 export default function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const [sessionChecked, setSessionChecked] = useState(false);
   const [hasSession, setHasSession] = useState(false);
+  const [needsTwoFactor, setNeedsTwoFactor] = useState(false);
   const router = useRouter();
   const { role, pending, loading: roleLoading } = useAccountRole();
 
@@ -15,7 +16,18 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
     async function check() {
       let exists = false;
       try { exists = await doesSessionExist(); } catch { exists = false; }
-      if (!exists) { router.replace("/auth/login"); return; }
+      if (!exists) {
+        try { sessionStorage.removeItem("pending_2fa_email"); } catch { /* ignore */ }
+        router.replace("/auth/login");
+        return;
+      }
+      let pending2faEmail: string | null = null;
+      try { pending2faEmail = sessionStorage.getItem("pending_2fa_email"); } catch { /* ignore */ }
+      if (pending2faEmail !== null) {
+        setNeedsTwoFactor(true);
+        router.replace(pending2faEmail ? `/auth/two-factor?email=${encodeURIComponent(pending2faEmail)}` : "/auth/two-factor");
+        return;
+      }
       setHasSession(true);
       setSessionChecked(true);
     }
@@ -29,7 +41,7 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
   }, [sessionChecked, hasSession, roleLoading, pending, role, router]);
 
   const checking =
-    !sessionChecked || !hasSession || roleLoading || pending ||
+    !sessionChecked || !hasSession || needsTwoFactor || roleLoading || pending ||
     (role !== "pharmacy" && role !== "lab");
 
   if (checking) {

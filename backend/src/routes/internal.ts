@@ -6,6 +6,7 @@ import {
   doctorsContainer,
   notificationsContainer,
   callTranscriptsContainer,
+  sosChecksContainer,
 } from "../config/cosmos";
 import { resolveProfileDisplay } from "../utils/profile";
 import { sendPushToUser } from "../utils/pushNotifications";
@@ -13,6 +14,7 @@ import { autoExpireStaleAppointments } from "../utils/appointmentSweep";
 import { deepgramCodeForLanguage } from "../utils/languages";
 import { blobExists } from "../config/blob";
 import { updateAppointmentWithRetry } from "../utils/appointmentWrite";
+import { createSosCode } from "../utils/sosCode";
 
 const router = Router();
 
@@ -364,6 +366,100 @@ router.post("/appointments/reconcile-recordings", async (req: Request, res: Resp
     console.error("[appointments/reconcile-recordings] sweep failed:", err);
     res.status(500).json({ error: "Sweep failed" });
   }
+});
+
+// POST /api/internal/sos-checks/sweep
+// Triggered by Cloud Scheduler, same pattern as appointment-reminders/sweep
+// above — but this one needs a much shorter interval configured (e.g. every
+// 30s) since it's what makes the emergency contact's 2-minute cancel window
+// a real fail-safe rather than something that only fires if the principal's
+// app happens to still be open and running its own timer. Finds every
+// remote SOS check whose window has passed with no cancellation, escalates
+// it into a real SOS code via the exact same createSosCode() self-trigger
+// uses, and tells the contact who triggered it where to find it.
+router.post("/sos-checks/sweep", async (req: Request, res: Response) => {
+  const secret = process.env.INTERNAL_CRON_SECRET;
+  if (!secret) {
+    res.status(500).json({ error: "INTERNAL_CRON_SECRET not configured" });
+    return;
+  }
+  if (req.headers["x-internal-secret"] !== secret) {
+    res.status(403).json({ error: "Forbidden" });
+    return;
+  }
+
+  try {
+    const now = new Date().toISOString();
+    const { resources: expired } = await sosChecksContainer.items
+      .query({
+        query: "SELECT * FROM c WHERE c.status = 'pending' AND c.expiresAt < @now",
+        parameters: [{ name: "@now", value: now }],
+      })
+      .fetchAll();
+
+    let escalated = 0;
+    for (const check of expired as any[]) {
+      try {
+        const { id: sosCodeId } = await createSosCode(check.patientId, "Emergency contact check unanswered");
+
+        await sosChecksContainer.items.upsert({
+          ...check,
+          status: "escalated",
+          sosCodeId,
+          resolvedAt: new Date().toISOString(),
+        });
+
+        const { resource: patient } = await patientsContainer.item(check.patientId, check.patientId).read().catch(() => ({ resource: undefined as any }));
+        const patientName = patient?.fullName ?? "Your contact";
+
+        const notification = {
+          id: "notif_" + Date.now().toString(36) + "_" + randomBytes(3).toString("hex"),
+          patientId: check.triggeredByContactId,
+          profileId: check.triggeredByContactId,
+          title: "Emergency escalated",
+          body: `${patientName} didn't respond in time. Open the app for their emergency access code.`,
+          type: "sos_code_issued",
+          referenceId: check.id,
+          isRead: false,
+          sentAt: new Date().toISOString(),
+        };
+        await notificationsContainer.items.create(notification);
+        await sendPushToUser(check.triggeredByContactId, notification.title, notification.body, { type: notification.type, checkId: check.id });
+
+        escalated++;
+      } catch (err) {
+        console.error(`[sos-checks/sweep] Failed to escalate check ${check.id}:`, err);
+      }
+    }
+
+    res.json({ status: "OK", checked: expired.length, escalated });
+  } catch (err) {
+    console.error("[sos-checks/sweep] sweep failed:", err);
+    res.status(500).json({ error: "Sweep failed" });
+  }
+});
+
+// GET /api/internal/client-ip
+// Diagnostic only — confirms how Express is resolving the caller's IP now
+// that app.set("trust proxy", 1) is configured for Cloud Run's single
+// reverse proxy (see index.ts). Useful for checking the rate limiter is
+// keying requests by the real caller rather than the proxy's own address.
+router.get("/client-ip", async (req: Request, res: Response) => {
+  const secret = process.env.INTERNAL_CRON_SECRET;
+  if (!secret) {
+    res.status(500).json({ error: "INTERNAL_CRON_SECRET not configured" });
+    return;
+  }
+  if (req.headers["x-internal-secret"] !== secret) {
+    res.status(403).json({ error: "Forbidden" });
+    return;
+  }
+
+  res.json({
+    ip: req.ip,
+    ips: req.ips,
+    xForwardedFor: req.headers["x-forwarded-for"] ?? null,
+  });
 });
 
 export default router;

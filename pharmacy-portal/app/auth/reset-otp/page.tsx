@@ -7,7 +7,7 @@ import Image from "next/image";
 import logoImg from "@/assets/images/wellness_logo.png";
 import { useBranding } from "@/components/BrandingContext";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
 const OTP_LENGTH = 6;
 const COUNTDOWN_SECONDS = 600;
 
@@ -18,7 +18,11 @@ function ResetOtpContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const branding = useBranding();
-  const email = searchParams.get("email") ?? "";
+  const email = (searchParams.get("email") ?? "").trim().toLowerCase();
+
+  useEffect(() => {
+    if (!email) router.replace("/auth/forgot-password");
+  }, [email, router]);
 
   const [otp, setOtp] = useState<string[]>(Array(OTP_LENGTH).fill(""));
   const [error, setError] = useState("");

@@ -1,6 +1,6 @@
 import { Router, Request, Response } from "express";
 import { v4 as uuidv4 } from "uuid";
-import { otpCodesContainer, patientsContainer, pharmaciesContainer, doctorsContainer, clinicsContainer } from "../config/cosmos";
+import { otpCodesContainer, patientsContainer, pharmaciesContainer, doctorsContainer, clinicsContainer, labServicesContainer } from "../config/cosmos";
 import { sendOtpEmail } from "../config/resend";
 import { resolveOrgIdByEmail, getOrgBrandName, resolveOrgIdForRegistration } from "../utils/orgScope";
 
@@ -103,14 +103,16 @@ router.post("/send", async (req: Request, res: Response) => {
         return;
       }
     } else if (purpose === "pharmacy_reset") {
-      const { resources: existing } = await pharmaciesContainer.items
-        .query({
-          query: "SELECT c.id FROM c WHERE c.email = @email",
-          parameters: [{ name: "@email", value: normalizedEmail }],
-        })
-        .fetchAll();
+      const emailQuery = {
+        query: "SELECT c.id FROM c WHERE c.email = @email",
+        parameters: [{ name: "@email", value: normalizedEmail }],
+      };
+      const [{ resources: pharmacies }, { resources: labs }] = await Promise.all([
+        pharmaciesContainer.items.query(emailQuery).fetchAll(),
+        labServicesContainer.items.query(emailQuery).fetchAll(),
+      ]);
 
-      if (existing.length === 0) {
+      if (pharmacies.length === 0 && labs.length === 0) {
         res.status(404).json({ error: "EMAIL_NOT_FOUND" });
         return;
       }
@@ -172,7 +174,7 @@ router.post("/send", async (req: Request, res: Response) => {
     const emailPurpose: "login" | "enable_2fa" | "registration" | "reset" | "clinic_fee_change" | "clinic_withdrawal" | "sos_access" =
       purpose === "enable_2fa"       ? "enable_2fa"       :
       purpose === "registration"     ? "registration"     :
-      purpose === "reset"            ? "reset"            :
+      purpose === "reset" || purpose === "pharmacy_reset" ? "reset" :
       purpose === "clinic_fee_change" ? "clinic_fee_change" :
       purpose === "clinic_withdrawal" ? "clinic_withdrawal" :
       purpose === "sos_access"        ? "sos_access"        :
