@@ -35,3 +35,13 @@ export const DEMO_LOCATIONS: Record<string, LatLng & { label: string }> = {
   jumeirah: { label: "Jumeirah",       lat: 25.2048, lng: 55.2330 },
   sharjah:  { label: "Sharjah",        lat: 25.3463, lng: 55.4209 },
 };
+
+// Reads a client-supplied coordinates value. null/"" clears it; anything that
+// isn't a valid lat/lng is rejected (undefined means "not provided").
+export function parseCoordinates(v: any): { ok: true; value: LatLng | null } | { ok: false } {
+  if (v === null || v === "") return { ok: true, value: null };
+  const lat = typeof v?.lat === "string" ? Number(v.lat) : v?.lat;
+  const lng = typeof v?.lng === "string" ? Number(v.lng) : v?.lng;
+  const candidate = { lat, lng };
+  return isLatLng(candidate) ? { ok: true, value: candidate } : { ok: false };
+}

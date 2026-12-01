@@ -15,6 +15,7 @@ import { validateIdentityFieldPatterns } from "../config/countries";
 import { buildInClause } from "../utils/clinicScope";
 import { mapProductToMedicine, fetchPharmacyNameMap } from "../utils/pharmacyCatalogue";
 import { expandMedicineSearchTerms, buildMedicineTermClause, parseBrandNames } from "../utils/medicineBrands";
+import { parseCoordinates } from "../utils/geo";
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
@@ -449,6 +450,17 @@ router.put("/me", requireRole("pharmacy"), async (req: SessionRequest, res: Resp
       return;
     }
 
+    // Where the pharmacy is, used to match patients to their nearest pharmacy.
+    let coordinates: { lat: number; lng: number } | null | undefined;
+    if (req.body.coordinates !== undefined) {
+      const parsed = parseCoordinates(req.body.coordinates);
+      if (!parsed.ok) {
+        res.status(400).json({ error: "coordinates must be { lat, lng } with valid values." });
+        return;
+      }
+      coordinates = parsed.value;
+    }
+
     if (identityDocuments) {
       const countryConfig = await getCountryConfigForOrgId(existing.tenantId);
       const patternError = validateIdentityFieldPatterns(countryConfig, "pharmacy", { emiratesId }, identityDocuments);
@@ -481,6 +493,7 @@ router.put("/me", requireRole("pharmacy"), async (req: SessionRequest, res: Resp
       ...(email && { email }),
       ...(phone && { phone }),
       ...(location !== undefined && { location }),
+      ...(coordinates !== undefined && { coordinates }),
       ...(manager !== undefined && { manager }),
       ...(operatingHours !== undefined && { operatingHours }),
       ...(emiratesId !== undefined && { emiratesId }),

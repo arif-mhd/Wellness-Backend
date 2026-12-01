@@ -9,6 +9,9 @@ import {
   createMedicineRequest,
 } from "../services/centralCatalogue";
 import { matchRowsToCatalog, UploadRow } from "../utils/catalogMatching";
+import { extractStockRows, StockReadError, STOCK_FILE_MIME } from "../utils/stockFileReader";
+import multer from "multer";
+import rateLimit from "express-rate-limit";
 
 const router = Router();
 router.use(requireRole("pharmacy"));
@@ -46,6 +49,36 @@ router.put("/selection", async (req: SessionRequest, res: Response) => {
     const result = await setPharmacySelection(req.session!.getUserId(), ids);
     res.json({ status: "OK", ...result });
   } catch (err) { fail(res, err, "Inventory selection error:"); }
+});
+
+// POST /api/pharmacy/inventory/read-stock-file — multipart "file" (PDF or photo).
+// Reads the medicines out of a document with Gemini; spreadsheets (Excel/CSV)
+// are parsed in the browser and go straight to /match. Returns rows only —
+// nothing is saved.
+const stockUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } });
+const readLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req: any) => `stock-read:${req.session?.getUserId?.() ?? req.ip}`,
+  message: { error: "Too many uploads. Please try again later." },
+});
+router.post("/read-stock-file", readLimiter, stockUpload.single("file"), async (req: SessionRequest, res: Response) => {
+  try {
+    const file = (req as any).file as { buffer: Buffer; mimetype: string } | undefined;
+    if (!file) { res.status(400).json({ error: "Attach a file." }); return; }
+    if (!STOCK_FILE_MIME.has(file.mimetype)) {
+      res.status(400).json({ error: "Upload a PDF or a photo here; Excel and CSV files are read directly." });
+      return;
+    }
+    const rows = await extractStockRows(file.buffer, file.mimetype);
+    if (!rows.length) { res.status(422).json({ error: "No medicines found in that file." }); return; }
+    res.json({ rows });
+  } catch (err) {
+    if (err instanceof StockReadError) { res.status(err.status).json({ error: err.message }); return; }
+    fail(res, err, "Read stock file error:");
+  }
 });
 
 // POST /api/pharmacy/inventory/match — body { rows: [{name, strength?, form?}] }
