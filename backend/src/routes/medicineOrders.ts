@@ -55,21 +55,29 @@ router.post("/orders", requireRole("patient"), requireFeature("pharmacy"), async
     const orgId = await resolveOrgId(req);
     let orderLines = items;
     if (items.some((i: any) => i?.catalog_id)) {
+      // A cart can mix catalogue items (routed below) with legacy per-product
+      // items (e.g. added from the chat or a consultation) — those keep their
+      // own product id and pharmacy and pass through untouched.
+      const catalogItems = items.filter((i: any) => i?.catalog_id);
+      const legacyItems = items.filter((i: any) => !i?.catalog_id);
       const patientLocation = parseLocation(req.body);
       if (!patientLocation) {
         res.status(400).json({ error: "A delivery location is required to find a nearby pharmacy.", code: "LOCATION_REQUIRED" });
         return;
       }
-      if (items.some((i: any) => !i?.catalog_id || !(i.quantity > 0))) {
-        res.status(400).json({ error: "Every item needs a catalog_id and a positive quantity." });
+      if (items.some((i: any) => !(i?.quantity > 0))) {
+        res.status(400).json({ error: "Every item needs a positive quantity." });
         return;
       }
-      const routed = await routeForPatient(orgId, items.map((i: any) => ({ catalogId: i.catalog_id, quantity: i.quantity })), patientLocation);
+      const routed = await routeForPatient(orgId, catalogItems.map((i: any) => ({ catalogId: i.catalog_id, quantity: i.quantity })), patientLocation);
       if (routed.outOfStock.length) {
         res.status(409).json({ error: "Some items are out of stock near you.", code: "OUT_OF_STOCK", outOfStock: routed.outOfStock });
         return;
       }
-      orderLines = routed.packages.flatMap((p) => p.lines.map((l) => ({ medicine_id: l.productId, quantity: l.quantity })));
+      orderLines = [
+        ...routed.packages.flatMap((p) => p.lines.map((l) => ({ medicine_id: l.productId, quantity: l.quantity }))),
+        ...legacyItems,
+      ];
     }
 
     // Validate each item and calculate total

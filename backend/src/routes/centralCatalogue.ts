@@ -5,8 +5,8 @@ import { requireFeature } from "../middleware/requireFeature";
 import { resolveOrgId, resolveOrgIdFromHeader } from "../utils/orgScope";
 import { DEMO_LOCATIONS, LatLng, isLatLng } from "../utils/geo";
 import { listCatalog, getStockOffers, routeForPatient } from "../services/centralCatalogue";
-import { routeCart } from "../utils/pharmacyRouting";
-import { medicineKey } from "../utils/pharmacyRouting";
+import { routeCart, medicineKey } from "../utils/pharmacyRouting";
+import { catalogMedicinesContainer } from "../config/cosmos";
 
 const router = Router();
 
@@ -29,6 +29,51 @@ router.get("/demo-locations", (_req: Request, res: Response) => {
 // The patient-facing medicine list: one row per catalogue medicine at the
 // admin's price. `inStock` says whether any pharmacy within range can supply
 // it; the pharmacy itself is never named.
+function toPatientMedicine(m: any, inStock: boolean) {
+  return {
+    id: m.id,
+    name: m.name,
+    generic_name: m.genericName,
+    brand_names: m.brandNames,
+    category: m.category,
+    form: m.form,
+    strength: m.strength,
+    manufacturer: m.manufacturer,
+    description: m.description,
+    price: m.price,
+    in_stock: inStock,
+    requires_prescription: m.requiresPrescription,
+    image_url: m.imageUrl,
+    is_active: inStock,
+    numberOfTablets: m.numberOfTablets,
+    productSummary: m.productSummary,
+    recommendedFor: m.recommendedFor,
+    benefits: m.benefits,
+    sideEffects: m.sideEffects,
+    howToUse: m.howToUse,
+    source: "catalogue" as const,
+  };
+}
+
+// GET /api/pharmacy/central-catalogue/:id?demoLocation=|lat=&lng=
+router.get("/central-catalogue/:id", async (req: Request, res: Response) => {
+  try {
+    const { demoLocation, lat, lng } = req.query as Record<string, string>;
+    const orgId = await resolveOrgIdFromHeader(typeof req.headers["x-org-slug"] === "string" ? req.headers["x-org-slug"] : undefined);
+    const { resource } = await catalogMedicinesContainer.item(req.params.id, req.params.id).read();
+    if (!resource || resource.status !== "active") { res.status(404).json({ error: "Medicine not found" }); return; }
+    const patient = parseLocation({ location: lat && lng ? { lat: Number(lat), lng: Number(lng) } : undefined, demoLocation });
+    const { stock, pharmacyLocations } = await getStockOffers(orgId, [resource.id]);
+    const inStock = patient
+      ? routeCart({ lines: [{ catalogId: resource.id, quantity: 1 }], stock, pharmacyLocations, patient }).outOfStock.length === 0
+      : (stock.get(resource.id)?.length ?? 0) > 0;
+    res.json(toPatientMedicine(resource, inStock));
+  } catch (err) {
+    console.error("Central catalogue item error:", err);
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
 router.get("/central-catalogue", async (req: Request, res: Response) => {
   try {
     const { search, category, demoLocation, lat, lng } = req.query as Record<string, string>;
@@ -54,29 +99,7 @@ router.get("/central-catalogue", async (req: Request, res: Response) => {
       const inStock = patient
         ? routeCart({ lines: [{ catalogId: m.id, quantity: 1 }], stock, pharmacyLocations, patient }).outOfStock.length === 0
         : (stock.get(m.id)?.length ?? 0) > 0;
-      return {
-        id: m.id,
-        name: m.name,
-        generic_name: m.genericName,
-        brand_names: m.brandNames,
-        category: m.category,
-        form: m.form,
-        strength: m.strength,
-        manufacturer: m.manufacturer,
-        description: m.description,
-        price: m.price,
-        in_stock: inStock,
-        requires_prescription: m.requiresPrescription,
-        image_url: m.imageUrl,
-        is_active: inStock,
-        numberOfTablets: m.numberOfTablets,
-        productSummary: m.productSummary,
-        recommendedFor: m.recommendedFor,
-        benefits: m.benefits,
-        sideEffects: m.sideEffects,
-        howToUse: m.howToUse,
-        source: "catalogue" as const,
-      };
+      return toPatientMedicine(m, inStock);
     });
     res.json(medicines);
   } catch (err) {
