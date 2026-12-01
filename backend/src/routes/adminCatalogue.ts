@@ -1,6 +1,6 @@
 import { Router, Response } from "express";
 import { SessionRequest } from "supertokens-node/framework/express";
-import { catalogMedicinesContainer, medicineRequestsContainer } from "../config/cosmos";
+import { catalogMedicinesContainer, medicineRequestsContainer, pharmaciesContainer } from "../config/cosmos";
 import { requireRole } from "../middleware/requireRole";
 import { logActivity } from "../utils/activityLogger";
 import {
@@ -76,7 +76,15 @@ router.get("/requests/list", async (req: SessionRequest, res: Response) => {
     const { resources } = await medicineRequestsContainer.items
       .query({ query: "SELECT * FROM c WHERE c.status = @s ORDER BY c.createdAt DESC", parameters: [{ name: "@s", value: status }] })
       .fetchAll();
-    res.json({ requests: resources });
+    const ids = [...new Set((resources as any[]).map((r) => r.pharmacyId))];
+    const names: Record<string, string> = {};
+    if (ids.length) {
+      const { resources: pharmacies } = await pharmaciesContainer.items
+        .query({ query: "SELECT c.id, c.pharmacyName FROM c WHERE ARRAY_CONTAINS(@ids, c.id)", parameters: [{ name: "@ids", value: ids }] })
+        .fetchAll();
+      for (const p of pharmacies as any[]) names[p.id] = p.pharmacyName;
+    }
+    res.json({ requests: (resources as any[]).map((r) => ({ ...r, pharmacyName: names[r.pharmacyId] ?? null })) });
   } catch (err) { fail(res, err, "Medicine requests list error:"); }
 });
 

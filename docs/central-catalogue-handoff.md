@@ -25,6 +25,9 @@ Prescription-only items follow the same routing; the existing flow (prescription
 | Orders accept `catalog_id` | `backend/src/routes/medicineOrders.ts` (`POST /api/pharmacy/orders`) |
 | Migration of existing medicines (dry run by default) | `backend/src/scripts/migrateToCentralCatalogue.ts` |
 | Demo seed (dry run by default, `--reset` undoes) | `backend/src/scripts/seedCentralCatalogueDemo.ts` |
+| **Admin portal: Medicine Catalog** page (table, search/filters, add/edit, retire, CSV import + template) | `admin-portal/app/dashboard/medicine-catalog/page.tsx`, `csv.ts` |
+| **Admin portal: Medicine Requests** inbox (Pending/Added/Merged/Rejected tabs; add at a price, merge with suggested matches, reject with reason) | `admin-portal/app/dashboard/medicine-requests/page.tsx` |
+| Admin sidebar entries + red pending-count badge | `admin-portal/components/Sidebar.tsx` |
 
 New Cosmos containers: `catalogMedicines` (/id), `medicineRequests` (/pharmacyId). A pharmacy's ticked item is a normal `pharmacyProducts` row with a `catalogId` and id `{pharmacyId}_cat_{catalogId}`, so orders, prescription review and the pharmacy order screens keep working untouched. Pharmacy docs get `coordinates: {lat, lng}`.
 
@@ -59,12 +62,14 @@ All JSON. Roles in brackets.
 
 ## Still to build
 
-Suggested split so two people don't collide: **Workstream A** (portals, this repo) and **Workstream B** (patient app, other repo). They only meet at the API above.
+Suggested split so two people don't collide: **Workstream A2** (pharmacy portal, this repo) and **Workstream B** (patient app, other repo). Workstream A1 (admin portal) is finished. They only meet at the API above.
 
-### A1. Admin portal (`admin-portal/`)
-- "Medicine catalogue" page: table (search, filter by category/Rx), add/edit form (price required), retire, CSV/Excel bulk import → `POST /import` (show created/skipped/invalid).
-- "Medicine requests" page: pending list with the requesting pharmacy's name, and three actions — Approve (price input, prefilled fields editable), Merge (pick existing item; show a suggested close match), Reject (reason). Pending-count badge in the nav.
-- Follow the look of the existing pharmacy pages in the admin portal.
+### A1. Admin portal — DONE
+Built and typechecked, **not yet browser-tested** (the first person to run it should click through: add a medicine, edit a price, import `CSV_TEMPLATE`, then approve/merge/reject a request created from the pharmacy side or via the API). Notes for whoever touches it next:
+- Catalogue import takes **CSV only** (parsed in the browser, `csv.ts`). Excel files must be saved as CSV first; adding real `.xlsx` support there is optional (same library choice as the pharmacy upload, see A2).
+- The list prices are shown in the default org currency (the catalogue is global, not per organisation).
+- `GET /api/admin/catalogue/requests/list` now also returns `pharmacyName` on each request.
+- Not done / optional: pagination (fine up to a few thousand rows), a stock-per-medicine count column, an "undo" for a merged request.
 
 ### A2. Pharmacy portal (`pharmacy-portal/`)
 - **Onboarding step "Your stock"**: upload PDF/Excel/CSV.

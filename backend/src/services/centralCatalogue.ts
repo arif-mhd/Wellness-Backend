@@ -64,7 +64,8 @@ export function buildCatalogMedicine(input: any, existing?: CatalogMedicine): Ca
     manufacturer: pick("manufacturer"),
     description: pick("description"),
     numberOfTablets: pick("numberOfTablets"),
-    price: input.price !== undefined ? Number(input.price) : existing?.price ?? NaN,
+    // null / "" are "no price", never 0 (Number(null) and Number("") are both 0).
+    price: input.price !== undefined && input.price !== null && input.price !== "" ? Number(input.price) : existing?.price ?? NaN,
     requiresPrescription: rx,
     imageUrl: pick("imageUrl"),
     productSummary: pick("productSummary"),
