@@ -19,7 +19,7 @@ const router = Router();
 
 // How long the principal has to cancel a contact-triggered check before it
 // auto-escalates into a real SOS code — see POST /internal/sos-checks/sweep.
-const REMOTE_CHECK_WINDOW_MINUTES = 2;
+const REMOTE_CHECK_WINDOW_SECONDS = 15;
 
 function newNotificationId(): string {
   return "notif_" + Date.now().toString(36) + "_" + randomBytes(3).toString("hex");
@@ -104,7 +104,7 @@ router.post("/verify", requireRole("doctor"), async (req: SessionRequest, res: R
 
     const { resource: doctor } = await doctorsContainer.item(doctorId, doctorId).read().catch(() => ({ resource: undefined as any }));
     const doctorLabel = doctor?.fullName ? `Dr. ${doctor.fullName}` : "A doctor";
-    await notifySosRecordAccessed(validMatch.patientId, doctorLabel);
+    await notifySosRecordAccessed(validMatch.patientId, doctorLabel, doctor?.clinicName ?? null, "doctor");
 
     res.json({ patientId: validMatch.patientId, reason: validMatch.reason ?? null, ...payload });
   } catch (err) {
@@ -141,7 +141,7 @@ router.post("/remote-trigger", requireRole("patient"), requireFeature("sos"), as
     }
 
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + REMOTE_CHECK_WINDOW_MINUTES * 60 * 1000);
+    const expiresAt = new Date(now.getTime() + REMOTE_CHECK_WINDOW_SECONDS * 1000);
     const check = {
       id: "soschk_" + Date.now().toString(36) + "_" + randomBytes(6).toString("hex"),
       patientId: principalPatientId,
@@ -202,6 +202,45 @@ router.get("/remote-trigger/active", requireRole("patient"), async (req: Session
     res.json({ check: { id: check.id, createdAt: check.createdAt, expiresAt: check.expiresAt } });
   } catch (err) {
     console.error("Get active SOS check error:", err);
+    res.status(500).json({ error: "Internal server error." });
+  }
+});
+
+// ─── GET /api/sos/remote-trigger/triggered ───────────────────────────────────
+// The checks THIS contact has triggered on others — lets the in-app
+// emergency-contact screen show live status (and a way into the code once
+// escalated) without requiring the contact to have tapped the original push
+// notification. Cross-partition: sosChecksContainer is partitioned by the
+// principal's /patientId, not the triggering contact's.
+router.get("/remote-trigger/triggered", requireRole("patient"), async (req: SessionRequest, res: Response) => {
+  const contactId = req.session!.getUserId();
+  try {
+    const checks = await queryDocuments<any>(sosChecksContainer, {
+      query: "SELECT TOP 20 * FROM c WHERE c.triggeredByContactId = @contactId ORDER BY c.createdAt DESC",
+      parameters: [{ name: "@contactId", value: contactId }],
+    });
+
+    const patientIds = Array.from(new Set(checks.map((c) => c.patientId)));
+    const patientNames: Record<string, string> = {};
+    await Promise.all(patientIds.map(async (pid) => {
+      const { resource } = await patientsContainer.item(pid, pid).read().catch(() => ({ resource: undefined as any }));
+      patientNames[pid] = resource?.fullName ?? "Your contact";
+    }));
+
+    res.json({
+      checks: checks.map((c) => ({
+        id: c.id,
+        patientId: c.patientId,
+        patientName: patientNames[c.patientId],
+        status: c.status,
+        createdAt: c.createdAt,
+        expiresAt: c.expiresAt,
+        resolvedAt: c.resolvedAt,
+        codeReady: c.status === "escalated" && !!c.sosCodeId,
+      })),
+    });
+  } catch (err) {
+    console.error("Get triggered SOS checks error:", err);
     res.status(500).json({ error: "Internal server error." });
   }
 });

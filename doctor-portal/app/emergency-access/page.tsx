@@ -13,6 +13,7 @@ export default function EmergencyAccessPage() {
   // Upload step
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
+  const [organization, setOrganization] = useState("");
   const [licenseFile, setLicenseFile] = useState<File | null>(null);
   const [uploadError, setUploadError] = useState("");
   const [submittingUpload, setSubmittingUpload] = useState(false);
@@ -38,6 +39,7 @@ export default function EmergencyAccessPage() {
     e.preventDefault();
     if (!fullName.trim()) { setUploadError("Please enter your full name."); return; }
     if (!phone.trim()) { setUploadError("Please enter a phone number."); return; }
+    if (!organization.trim()) { setUploadError("Please enter your hospital or organization."); return; }
     if (!licenseFile) { setUploadError("Please upload a photo or PDF of your medical license."); return; }
 
     setUploadError("");
@@ -46,6 +48,7 @@ export default function EmergencyAccessPage() {
       const formData = new FormData();
       formData.append("fullName", fullName.trim());
       formData.append("phone", phone.trim());
+      formData.append("organization", organization.trim());
       formData.append("license", licenseFile);
 
       const res = await fetch(`${API_URL}/api/emergency-access`, { method: "POST", body: formData });
@@ -155,7 +158,7 @@ export default function EmergencyAccessPage() {
   };
 
   const handleReset = () => {
-    setFullName(""); setPhone(""); setLicenseFile(null); setUploadError("");
+    setFullName(""); setPhone(""); setOrganization(""); setLicenseFile(null); setUploadError("");
     setAccessId(""); setMaskedPhone(""); setDevOtpCode("");
     setOtp(Array(6).fill("")); setOtpError("");
     setSosCode(Array(6).fill("")); setSosCodeError("");
@@ -193,6 +196,17 @@ export default function EmergencyAccessPage() {
                 value={phone}
                 onChange={(e) => { setPhone(e.target.value); if (e.target.value) setUploadError(""); }}
                 placeholder="e.g. +971 50 123 4567"
+                className="w-full h-14 px-5 rounded-xl bg-[#F5F6FA] border border-transparent text-[#24292E] placeholder-[#9EA5AD] text-base font-medium focus:bg-white focus:border-[#5476FC]/30 outline-none transition-all"
+              />
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <label className="text-[#24292E] text-xs font-normal tracking-[-0.24px] px-1">Hospital / Organization</label>
+              <input
+                type="text"
+                value={organization}
+                onChange={(e) => { setOrganization(e.target.value); if (e.target.value) setUploadError(""); }}
+                placeholder="e.g. City General Hospital"
                 className="w-full h-14 px-5 rounded-xl bg-[#F5F6FA] border border-transparent text-[#24292E] placeholder-[#9EA5AD] text-base font-medium focus:bg-white focus:border-[#5476FC]/30 outline-none transition-all"
               />
             </div>
