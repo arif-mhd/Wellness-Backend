@@ -167,9 +167,9 @@ function InventoryContent() {
             Inventory
           </h1>
         </div>
-        <Link href="/dashboard/add-product"
+        <Link href={isLab ? "/dashboard/add-product" : "/dashboard/stock"}
           className="px-5 py-2.5 bg-gradient-to-r from-[#8AA0FF] to-[#5476FC] text-white rounded-xl font-medium text-[13px] shadow-[0_4px_10px_rgba(84,118,252,0.25)] hover:shadow-[0_6px_14px_rgba(84,118,252,0.35)] transition-all flex items-center gap-2">
-          {isLab ? "Add Lab Test" : "Add Product"}
+          {isLab ? "Add Lab Test" : "Manage Stock"}
         </Link>
       </div>
 

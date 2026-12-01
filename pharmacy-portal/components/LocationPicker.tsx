@@ -1,0 +1,75 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { API_URL } from "@/lib/apiFetch";
+
+export interface Coords { lat: number; lng: number }
+
+interface Props {
+  value: Coords | null;
+  onChange: (v: Coords | null) => void;
+  disabled?: boolean;
+  inputClassName?: string;
+}
+
+// Where the pharmacy is, so patients are matched to their nearest pharmacy.
+// A dropdown of preset areas (the same ones the patient app's demo location
+// picker uses) plus manual latitude/longitude for a precise spot.
+export default function LocationPicker({ value, onChange, disabled, inputClassName = "" }: Props) {
+  const [presets, setPresets] = useState<{ id: string; label: string; lat: number; lng: number }[]>([]);
+  const [lat, setLat] = useState(value ? String(value.lat) : "");
+  const [lng, setLng] = useState(value ? String(value.lng) : "");
+
+  useEffect(() => {
+    fetch(`${API_URL}/api/pharmacy/demo-locations`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setPresets(d.locations ?? []))
+      .catch(() => {});
+  }, []);
+
+  // Keep the text boxes in step when the parent loads or resets the value.
+  useEffect(() => {
+    setLat(value ? String(value.lat) : "");
+    setLng(value ? String(value.lng) : "");
+  }, [value?.lat, value?.lng]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function commit(latText: string, lngText: string) {
+    setLat(latText);
+    setLng(lngText);
+    const la = Number(latText);
+    const ln = Number(lngText);
+    if (latText.trim() !== "" && lngText.trim() !== "" && Number.isFinite(la) && Number.isFinite(ln) && Math.abs(la) <= 90 && Math.abs(ln) <= 180) {
+      onChange({ lat: la, lng: ln });
+    } else if (latText.trim() === "" && lngText.trim() === "") {
+      onChange(null);
+    }
+  }
+
+  const matched = presets.find((p) => value && Math.abs(p.lat - value.lat) < 1e-6 && Math.abs(p.lng - value.lng) < 1e-6);
+  const invalid =
+    (lat.trim() !== "" || lng.trim() !== "") &&
+    !(Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) && lat.trim() !== "" && lng.trim() !== "" && Math.abs(Number(lat)) <= 90 && Math.abs(Number(lng)) <= 180);
+
+  return (
+    <div className="space-y-3">
+      <select
+        disabled={disabled}
+        value={matched?.id ?? ""}
+        onChange={(e) => {
+          const p = presets.find((x) => x.id === e.target.value);
+          if (p) commit(String(p.lat), String(p.lng));
+        }}
+        className={inputClassName}
+      >
+        <option value="">{value && !matched ? "Custom coordinates" : "Choose an area…"}</option>
+        {presets.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+      </select>
+      <div className="grid grid-cols-2 gap-3">
+        <input type="text" inputMode="decimal" placeholder="Latitude" disabled={disabled} value={lat} onChange={(e) => commit(e.target.value, lng)} className={inputClassName} />
+        <input type="text" inputMode="decimal" placeholder="Longitude" disabled={disabled} value={lng} onChange={(e) => commit(lat, e.target.value)} className={inputClassName} />
+      </div>
+      {invalid && <p className="text-[12px] text-red-500">Enter a latitude between -90 and 90 and a longitude between -180 and 180.</p>}
+      {!value && !invalid && <p className="text-[12px] text-slate-400">Patients can only be matched to your pharmacy once its location is set.</p>}
+    </div>
+  );
+}

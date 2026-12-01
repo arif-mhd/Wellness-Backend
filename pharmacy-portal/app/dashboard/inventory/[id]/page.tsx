@@ -425,7 +425,16 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
             )}
           </div>
 
-          {/* Action buttons */}
+          {/* Medicines from the central catalogue are managed by the admin: the
+              pharmacy only chooses whether it stocks them (My Stock) and can flip
+              the in-stock toggle above. */}
+          {!isLab && (product as any)?.catalogId ? (
+            <div className="rounded-xl border border-[#EBEEF5] bg-[#F8FAFC] px-4 py-4 text-[12px] text-[#676E76] leading-relaxed">
+              This medicine is part of the central catalogue, so its name, price and details are set by the admin.
+              To stop stocking it, untick it in{" "}
+              <Link href="/dashboard/stock" className="text-[#5476FC] font-medium hover:underline">My Stock</Link>.
+            </div>
+          ) : (
           <div className="flex flex-col gap-3">
             <button
               onClick={openEdit}
@@ -441,6 +450,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
               {deleting ? "Deleting..." : (isLab ? "Delete Test" : "Delete Product")}
             </button>
           </div>
+          )}
         </div>
 
         {/* Right — details */}

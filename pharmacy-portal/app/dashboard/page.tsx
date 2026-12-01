@@ -10,6 +10,7 @@ import {
 import { useAccountRole } from "@/hooks/useAccountRole";
 import { useCountryConfig } from "@/components/CountryConfigContext";
 import { formatCurrency } from "@/lib/currency";
+import StockSetupBanner from "@/components/StockSetupBanner";
 import { apiFetch } from "@/lib/apiFetch";
 
 interface Product {
@@ -222,6 +223,8 @@ export default function DashboardPage() {
   return (
     <div className="px-8 pb-12 font-outfit select-none animate-fade-in">
 
+      {!isLab && dataLoaded && <StockSetupBanner hasLocation={!!(pharmacy as any)?.coordinates} />}
+
       {/* ── Greeting Row ─────────────────────────────────────────────── */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-6 mb-8 mt-2">
         <div className="flex flex-col gap-1">
@@ -325,10 +328,10 @@ export default function DashboardPage() {
             Quick Actions
           </span>
           <Link
-            href="/dashboard/add-product"
+            href={isLab ? "/dashboard/add-product" : "/dashboard/stock"}
             className="w-full bg-gradient-to-b from-[#8AA0FF] to-[#5476FC] text-white py-2.5 rounded-lg text-[13px] font-medium text-center shadow-[0_4px_10px_rgba(84,118,252,0.25)] hover:shadow-[0_6px_14px_rgba(84,118,252,0.35)] transition-all"
           >
-            {isLab ? "+ Add Lab Test" : "+ Add Product"}
+            {isLab ? "+ Add Lab Test" : "Manage Stock"}
           </Link>
           <Link
             href="/dashboard/orders"
@@ -470,11 +473,11 @@ export default function DashboardPage() {
                   {isLab ? "No tests yet" : "No products yet"}
                 </p>
                 <p className="text-xs text-[#676E76] mb-5">
-                  {isLab ? "Add your first lab test to get started" : "Add your first product to get started"}
+                  {isLab ? "Add your first lab test to get started" : "Choose the medicines you stock to get started"}
                 </p>
-                <Link href="/dashboard/add-product"
+                <Link href={isLab ? "/dashboard/add-product" : "/dashboard/stock"}
                   className="px-5 py-2.5 bg-gradient-to-r from-[#8AA0FF] to-[#5476FC] text-white rounded-xl font-medium text-[13px] shadow-sm">
-                  {isLab ? "Add Lab Test" : "Add Product"}
+                  {isLab ? "Add Lab Test" : "Set up my stock"}
                 </Link>
               </div>
             ) : (

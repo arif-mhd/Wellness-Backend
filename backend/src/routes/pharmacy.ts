@@ -281,6 +281,16 @@ router.get("/pharmacies", async (req: Request, res: Response) => {
 // Creates a SuperTokens account with "pharmacy_pending" role and saves profile to Cosmos.
 router.post("/register", async (req: Request, res: Response) => {
   const { password, ownerName, pharmacyName, licenseNumber, location, emiratesId, phone, identityDocuments } = req.body;
+  // Optional at sign-up (can be set later in Settings); a bad value is rejected rather than stored.
+  let coordinates: { lat: number; lng: number } | null = null;
+  if (req.body.coordinates !== undefined) {
+    const parsed = parseCoordinates(req.body.coordinates);
+    if (!parsed.ok) {
+      res.status(400).json({ error: "coordinates must be { lat, lng } with valid values." });
+      return;
+    }
+    coordinates = parsed.value;
+  }
   const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : req.body.email;
 
   if (!email || !password || !ownerName || !pharmacyName || !licenseNumber || !phone) {
@@ -327,6 +337,7 @@ router.post("/register", async (req: Request, res: Response) => {
       pharmacyName,
       licenseNumber,
       location:       location  || null,
+      coordinates,
       emiratesId:     emiratesId || null,
       identityDocuments: identityDocuments ?? {},
       phone,

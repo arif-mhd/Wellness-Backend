@@ -1,5 +1,6 @@
 "use client";
 
+import LocationPicker, { Coords } from "@/components/LocationPicker";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -38,6 +39,7 @@ export default function RegisterPage() {
   const [licenseNumber, setLicenseNumber] = useState("");
   const [phone, setPhone]                 = useState("");
   const [location, setLocation]           = useState("");
+  const [coordinates, setCoordinates]     = useState<Coords | null>(null);
 
   // Step 2 — lab details
   const [director, setDirector]           = useState("");
@@ -91,7 +93,7 @@ export default function RegisterPage() {
           isLab
             ? { email, password, director, name: labName, labLicense, location: labLocation, contactNumber }
             : {
-                email, password, ownerName, pharmacyName, licenseNumber, phone, location,
+                email, password, ownerName, pharmacyName, licenseNumber, phone, location, coordinates,
                 // Legacy-storage fields (e.g. AE's emiratesId) go top-level under
                 // their own key; generic-storage fields (e.g. IN's
                 // drugLicenseNumber) go into identityDocuments. See
@@ -208,6 +210,11 @@ export default function RegisterPage() {
                     className="w-full h-12 px-4 bg-[#f3f4fd] rounded-xl text-sm font-outfit text-slate-800 placeholder-slate-400 border border-transparent focus:outline-none focus:ring-2 focus:ring-[#22c55e]/40 transition" />
                 </div>
               ))}
+              <div>
+                <label className="block text-xs font-outfit font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Map location</label>
+                <LocationPicker value={coordinates} onChange={setCoordinates}
+                  inputClassName="w-full h-12 px-4 bg-[#f3f4fd] rounded-xl text-sm font-outfit text-slate-800 placeholder-slate-400 border border-transparent focus:outline-none focus:ring-2 focus:ring-[#22c55e]/40 transition" />
+              </div>
               {pharmacyIdentityFields.map((field) => (
                 <div key={field.key}>
                   <label className="block text-xs font-outfit font-semibold text-slate-500 uppercase tracking-wide mb-1.5">

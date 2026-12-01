@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { useAccountRole } from "@/hooks/useAccountRole";
 import { useCountryConfig } from "@/components/CountryConfigContext";
 import { apiFetch as pharmacyFetch } from "@/lib/apiFetch";
+import LocationPicker, { Coords } from "@/components/LocationPicker";
 
 // Icons (SVG)
 const UserIcon = () => (
@@ -131,6 +132,9 @@ function GeneralSettings() {
   const [identityValues, setIdentityValues] = useState<Record<string, string>>({});
   const [savedIdentityValues, setSavedIdentityValues] = useState<Record<string, string>>({});
   const [accountDoc, setAccountDoc] = useState<Record<string, any> | null>(null);
+  // Pharmacy coordinates, used to match patients to their nearest pharmacy.
+  const [coords, setCoords] = useState<Coords | null>(null);
+  const [savedCoords, setSavedCoords] = useState<Coords | null>(null);
 
   useEffect(() => {
     async function loadProfile() {
@@ -160,6 +164,9 @@ function GeneralSettings() {
             };
             setFormData(nextForm);
             setSavedFormData(nextForm);
+            const c = !isLab && account.coordinates && typeof account.coordinates.lat === "number" ? { lat: account.coordinates.lat, lng: account.coordinates.lng } : null;
+            setCoords(c);
+            setSavedCoords(c);
           }
         }
       } catch (err) {
@@ -203,6 +210,7 @@ function GeneralSettings() {
         manager: formData.manager,
       } : {
         ...formData,
+        coordinates: coords,
         pharmacyName: formData.pharmacyName.trim(),
         ownerName: formData.ownerName.trim(),
         licenseNumber: formData.licenseNumber.trim(),
@@ -227,6 +235,7 @@ function GeneralSettings() {
       const updatedAccount = isLab ? d.lab : d.pharmacy;
       if (updatedAccount) setAccountDoc(updatedAccount);
       setSavedFormData(formData);
+      setSavedCoords(coords);
       setSavedIdentityValues(identityValues);
       setMessage({ type: 'success', text: `${isLab ? "Lab" : "Pharmacy"} information updated successfully!` });
       setIsEditing(false);
@@ -321,11 +330,19 @@ function GeneralSettings() {
           <textarea name="location" rows={3} value={formData.location} onChange={handleChange} disabled={!isEditing} className={`${activeInputCls} h-auto py-3 resize-none`}></textarea>
         </div>
 
+        {!isLab && (
+          <div className="space-y-2">
+            <label className={labelCls}>Map location</label>
+            <LocationPicker value={coords} onChange={setCoords} disabled={!isEditing} inputClassName={activeInputCls} />
+          </div>
+        )}
+
         {isEditing && (
           <div className="pt-4 flex justify-end gap-3">
             <button 
               onClick={() => {
                 setFormData(savedFormData);
+                setCoords(savedCoords);
                 setIdentityValues(savedIdentityValues);
                 setIsEditing(false);
                 setMessage(null);

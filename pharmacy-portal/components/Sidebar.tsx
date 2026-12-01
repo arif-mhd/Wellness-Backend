@@ -93,7 +93,7 @@ const NAV_ITEMS_PHARMACY = [
   { href: "/dashboard", label: "Dashboard", Icon: HomeIcon },
   { href: "/dashboard/orders", label: "Orders", Icon: OrdersIcon },
   { href: "/dashboard/inventory", label: "Inventory", Icon: InventoryIcon },
-  { href: "/dashboard/add-product", label: "Add Product", Icon: AddProductIcon },
+  { href: "/dashboard/stock", label: "My Stock", Icon: AddProductIcon },
   { href: "/dashboard/feedback", label: "Feedback", Icon: FeedbackIcon },
   { href: "/dashboard/analytics", label: "Analytics", Icon: AnalyticsIcon },
 ];
