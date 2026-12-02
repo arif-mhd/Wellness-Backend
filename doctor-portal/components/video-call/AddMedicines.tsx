@@ -14,13 +14,17 @@ export interface Medicine {
   timing: string;
   frequency: string;
   instructions: string;
+  /** The catalogue composition the doctor picked ("Paracetamol 500mg"). The patient's order is
+   *  fulfilled by whichever nearby pharmacy stocks it — no pharmacy or brand is chosen here. */
+  catalogId?: string;
+  /** Older prescriptions only: a specific pharmacy product. New prescriptions use catalogId. */
   productId?: string;
   manufacturer?: string;
   /** How many days the patient should take this — drives the auto-computed quantity below */
   durationDays?: number;
   /** Total units (tablets/doses) to order — auto-computed from frequency x durationDays,
    *  but editable, since dosage-per-dose ("2 tablets") isn't reliably parseable from free text.
-   *  Only meaningful for catalogue-linked (productId-bearing) entries — this is what actually
+   *  Only meaningful for catalogue-linked (catalogId-bearing) entries — this is what actually
    *  gets ordered from the pharmacy, converted into pack quantities server-side. */
   quantity?: number;
   /** Set by the backend when the EMR is saved/loaded — used to track per-doctor contributions */
@@ -38,14 +42,16 @@ const TIMES_PER_DAY: Record<string, number> = {
   "Four times Daily": 4,
 };
 
+// A medicine by composition (active ingredient + strength + form), from the central catalogue.
 interface CatalogueProduct {
   id: string;
   name: string;
   strength?: string | null;
+  form?: string | null;
   manufacturer?: string | null;
   category?: string;
-  /** "pharmacy" = in a pharmacy's stock; "external" = RxNorm reference match, not orderable */
-  source?: "pharmacy" | "external";
+  /** "catalogue" = orderable composition; "external" = RxNorm reference match, not orderable */
+  source?: "catalogue" | "external";
 }
 
 interface AddMedicinesProps {
@@ -91,11 +97,10 @@ export default function AddMedicines({ medicines, onChange, currentDoctorId, cli
     searchDebounce.current = setTimeout(async () => {
       setSearching(true);
       try {
-        const clinicParam = clinicId ? `&clinicId=${encodeURIComponent(clinicId)}` : "";
-        // Without this header the catalogue falls back to the platform default
-        // org, so a white-label doctor would search another brand's stock.
+        // Prescribing is by composition, not by a pharmacy's brand, so it isn't tied to
+        // the clinic's own pharmacy: whichever pharmacy near the patient stocks it supplies it.
         const res = await fetch(
-          `${API_URL}/api/pharmacy/catalogue?search=${encodeURIComponent(medName.trim())}&limit=8&external=true${clinicParam}`,
+          `${API_URL}/api/pharmacy/compositions?search=${encodeURIComponent(medName.trim())}&limit=8&external=true`,
           process.env.NEXT_PUBLIC_ORG_SLUG
             ? { headers: { "X-Org-Slug": process.env.NEXT_PUBLIC_ORG_SLUG } }
             : undefined
@@ -107,7 +112,7 @@ export default function AddMedicines({ medicines, onChange, currentDoctorId, cli
               id: p.id,
               name: p.name,
               strength: p.strength,
-              manufacturer: p.manufacturer,
+              form: p.form,
               category: p.category,
               source: p.source,
             }))
@@ -119,7 +124,7 @@ export default function AddMedicines({ medicines, onChange, currentDoctorId, cli
         setSearching(false);
       }
     }, 300);
-  }, [medName, customMode, selectedProduct, clinicId]);
+  }, [medName, customMode, selectedProduct]);
 
   // Auto-suggests total quantity (frequency x days) whenever either input
   // changes — assumes 1 unit per dose, matching the common case ("a tablet
@@ -156,7 +161,8 @@ export default function AddMedicines({ medicines, onChange, currentDoctorId, cli
 
   const handlePickProduct = (p: CatalogueProduct) => {
     setSelectedProduct(p);
-    setMedName(p.name);
+    // The prescription reads e.g. "Paracetamol 500mg" — the strength is part of what is prescribed.
+    setMedName(`${p.name}${p.strength ? ` ${p.strength}` : ""}`.trim());
     setShowResults(false);
   };
 
@@ -171,8 +177,7 @@ export default function AddMedicines({ medicines, onChange, currentDoctorId, cli
       timing,
       frequency,
       instructions: instructions.trim() || "Take as directed",
-      productId: selectedProduct?.source === "external" ? undefined : selectedProduct?.id,
-      manufacturer: selectedProduct?.manufacturer ?? undefined,
+      catalogId: selectedProduct?.source === "catalogue" ? selectedProduct.id : undefined,
       durationDays: durationDays.trim() ? parseInt(durationDays, 10) : undefined,
       quantity: quantity.trim() ? parseInt(quantity, 10) : undefined,
     };
@@ -242,18 +247,18 @@ export default function AddMedicines({ medicines, onChange, currentDoctorId, cli
                   value={medName}
                   onChange={(e) => { setMedName(e.target.value); setSelectedProduct(null); setShowResults(true); }}
                   onFocus={() => setShowResults(true)}
-                  placeholder={customMode ? "Custom medicine name" : "Search pharmacy catalogue…"}
+                  placeholder={customMode ? "Custom medicine name" : "Search by composition or brand…"}
                   required
                   className="w-full h-11 px-4 rounded-xl bg-[#F5F6FA] border border-[#EBEEF5] text-xs font-semibold text-[#383F45] placeholder-[#838B95] outline-none focus:ring-1 focus:ring-[#5476FC] focus:bg-white transition-all"
                 />
                 {selectedProduct && (
                   <p className="text-[10px] text-[#5476FC] font-semibold">
-                    {selectedProduct.strength ?? ""} {selectedProduct.manufacturer ? `· ${selectedProduct.manufacturer}` : ""}
+                    {[selectedProduct.strength, selectedProduct.form].filter(Boolean).join(" · ")}
                   </p>
                 )}
-                {!customMode && clinicId && !selectedProduct && (
+                {!customMode && !selectedProduct && (
                   <p className="text-[10px] text-[#838B95] font-medium italic">
-                    Showing your clinic pharmacy's stock
+                    Prescribe by composition — the patient's nearest pharmacy supplies it
                   </p>
                 )}
 
@@ -279,10 +284,10 @@ export default function AddMedicines({ medicines, onChange, currentDoctorId, cli
                           <p className="text-[12px] font-bold text-[#383F45]">
                             {p.name} {p.strength ?? ""}
                             {p.source === "external" && (
-                              <span className="text-[9px] font-semibold text-slate-400 italic ml-1">(reference — not in pharmacy stock)</span>
+                              <span className="text-[9px] font-semibold text-slate-400 italic ml-1">(reference — can't be ordered through the app)</span>
                             )}
                           </p>
-                          <p className="text-[10px] text-slate-400">{p.manufacturer ?? p.category ?? ""}</p>
+                          <p className="text-[10px] text-slate-400">{[p.form, p.category].filter(Boolean).join(" · ")}</p>
                         </button>
                       ))
                     )}

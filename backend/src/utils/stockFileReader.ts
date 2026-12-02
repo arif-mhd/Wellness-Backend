@@ -17,6 +17,7 @@ const STOCK_SCHEMA = {
           name: { type: "STRING", description: "Medicine name without the strength" },
           strength: { type: "STRING", description: "e.g. 500mg, 10mg/5ml, 1%. Empty if none." },
           form: { type: "STRING", description: "Tablet, Capsule, Syrup, Cream, Injection... Empty if none." },
+          packSize: { type: "STRING", description: "Units per pack as written, e.g. 10 Tablets. Omit if not shown." },
           price: { type: "NUMBER", description: "The pharmacy's selling price for one pack, as a plain number. Omit if not shown." },
         },
         required: ["name"],
@@ -44,11 +45,12 @@ export function shapeStockRows(parsed: any, max = 5000): UploadRow[] {
     if (name.length < 2 || name.length > 120) continue;
     const strength = typeof m?.strength === "string" && m.strength.trim() ? m.strength.trim() : null;
     const form = typeof m?.form === "string" && m.form.trim() ? m.form.trim() : null;
+    const packSize = typeof m?.packSize === "string" && m.packSize.trim() ? m.packSize.trim() : null;
     const price = typeof m?.price === "number" && Number.isFinite(m.price) && m.price >= 0 ? m.price : null;
     const key = `${name.toLowerCase()}|${(strength ?? "").toLowerCase().replace(/\s+/g, "")}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    rows.push({ name, strength, form, price });
+    rows.push({ name, strength, form, price, packSize });
     if (rows.length >= max) break;
   }
   return rows;

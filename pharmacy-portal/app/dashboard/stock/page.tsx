@@ -12,9 +12,11 @@ import { fileKind, readSpreadsheet, StockRow, brandFromRowName } from "@/lib/sto
 interface CatalogItem {
   id: string; name: string; strength: string | null; form: string | null; category: string;
   requiresPrescription: boolean; selected: boolean;
-  brandName: string | null; manufacturer: string | null; price: number | null;
+  brandName: string | null; manufacturer: string | null; price: number | null; numberOfTablets: string | null;
 }
-interface Entry { brandName: string; price: string }
+// What the pharmacy enters per ticked composition: its brand, its price, and the units in one pack.
+interface Entry { brandName: string; price: string; packSize: string }
+const blankEntry = (): Entry => ({ brandName: "", price: "", packSize: "" });
 interface MedicineRequest {
   id: string; name: string; strength: string | null; price: number | null;
   status: "pending" | "approved" | "merged" | "rejected"; adminNote: string | null; createdAt: string;
@@ -69,7 +71,7 @@ export default function StockPage() {
   useEffect(() => { if (role === "lab") router.replace("/dashboard/inventory"); }, [role, router]);
 
   const snapshotOf = (map: Map<string, Entry>) =>
-    JSON.stringify([...map.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([id, e]) => [id, e.brandName.trim(), e.price.trim()]));
+    JSON.stringify([...map.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([id, e]) => [id, e.brandName.trim(), e.price.trim(), e.packSize.trim()]));
 
   const load = useCallback(async () => {
     setLoadError("");
@@ -79,7 +81,7 @@ export default function StockPage() {
       const items: CatalogItem[] = (await cRes.json()).medicines ?? [];
       setCatalog(items);
       const map = new Map<string, Entry>();
-      items.filter((m) => m.selected).forEach((m) => map.set(m.id, { brandName: m.brandName ?? "", price: m.price !== null ? String(m.price) : "" }));
+      items.filter((m) => m.selected).forEach((m) => map.set(m.id, { brandName: m.brandName ?? "", price: m.price !== null ? String(m.price) : "", packSize: m.numberOfTablets ?? "" }));
       setEntries(map);
       setSavedSnapshot(snapshotOf(map));
       if (rRes.ok) setRequests((await rRes.json()).requests ?? []);
@@ -117,21 +119,21 @@ export default function StockPage() {
   function toggle(id: string) {
     setEntries((prev) => {
       const next = new Map(prev);
-      if (next.has(id)) next.delete(id); else next.set(id, { brandName: "", price: "" });
+      if (next.has(id)) next.delete(id); else next.set(id, blankEntry());
       return next;
     });
   }
   function setEntry(id: string, patch: Partial<Entry>) {
     setEntries((prev) => {
       const next = new Map(prev);
-      next.set(id, { ...(prev.get(id) ?? { brandName: "", price: "" }), ...patch });
+      next.set(id, { ...(prev.get(id) ?? blankEntry()), ...patch });
       return next;
     });
   }
   function setShown(on: boolean) {
     setEntries((prev) => {
       const next = new Map(prev);
-      shown.forEach((m) => { if (on) { if (!next.has(m.id)) next.set(m.id, { brandName: "", price: "" }); } else next.delete(m.id); });
+      shown.forEach((m) => { if (on) { if (!next.has(m.id)) next.set(m.id, blankEntry()); } else next.delete(m.id); });
       return next;
     });
   }
@@ -181,6 +183,7 @@ export default function StockPage() {
         nextEntries.set(m.catalogId, {
           brandName: existing?.brandName || brand,
           price: existing?.price || (typeof m.row.price === "number" ? String(m.row.price) : ""),
+          packSize: existing?.packSize || (m.row.packSize ?? ""),
         });
       }
       setMatchInfo(info);
@@ -255,7 +258,9 @@ export default function StockPage() {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          items: [...entries.entries()].map(([catalogId, e]) => ({ catalogId, brandName: e.brandName.trim() || null, price: Number(e.price) })),
+          items: [...entries.entries()].map(([catalogId, e]) => ({
+            catalogId, brandName: e.brandName.trim() || null, price: Number(e.price), numberOfTablets: e.packSize.trim() || null,
+          })),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -279,7 +284,8 @@ export default function StockPage() {
         <h1 className="text-[#383F45] font-normal text-[32px] leading-none tracking-[-0.64px]">My Stock</h1>
         <p className="text-[13px] text-[#676E76] mt-2 max-w-2xl">
           The list is by composition (what is in the medicine). Tick the ones you stock, then enter the brand you
-          sell it under and your own price. Upload a stock list and we’ll tick the matching medicines and fill in
+          sell it under, the units in one pack (so prescriptions are converted into the right number of packs) and
+          your own price. Upload a stock list and we’ll tick the matching medicines and fill in
           brands and prices from your file.
         </p>
       </div>
@@ -362,8 +368,9 @@ export default function StockPage() {
                   <th className="pb-3 w-10" />
                   <th className="pb-3">Composition</th>
                   <th className="pb-3">Form</th>
-                  <th className="pb-3 w-52">Your brand</th>
-                  <th className="pb-3 w-36 text-right">Your price ({currency.symbol})</th>
+                  <th className="pb-3 w-48">Your brand</th>
+                  <th className="pb-3 w-32">Pack size</th>
+                  <th className="pb-3 w-32 text-right">Your price ({currency.symbol})</th>
                 </tr>
               </thead>
               <tbody>
@@ -385,6 +392,12 @@ export default function StockPage() {
                         {entry ? (
                           <input type="text" placeholder="e.g. Panadol (optional)" value={entry.brandName}
                             onChange={(e) => setEntry(m.id, { brandName: e.target.value })} className={cellInput} />
+                        ) : <span className="text-[12px] text-[#C0C6CF]">—</span>}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        {entry ? (
+                          <input type="text" placeholder="e.g. 10 Tablets" value={entry.packSize}
+                            onChange={(e) => setEntry(m.id, { packSize: e.target.value })} className={cellInput} />
                         ) : <span className="text-[12px] text-[#C0C6CF]">—</span>}
                       </td>
                       <td className="py-2.5">

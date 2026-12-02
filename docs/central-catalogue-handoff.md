@@ -50,8 +50,8 @@ All JSON. Roles in brackets.
 - `POST /requests/:pharmacyId/:id/reject` body `{reason}` (required)
 
 **Pharmacy** `/api/pharmacy/inventory` [pharmacy]
-- `GET /catalogue` → `{medicines:[{id,name (composition),strength,form,category,requiresPrescription,selected,brandName,manufacturer,price}]}` (brand/price are this pharmacy's own, null if not ticked)
-- `PUT /selection` body `{items:[{catalogId, brandName?, price, manufacturer?}]}` — the **complete** ticked set; unticked linked items are removed. A new item needs a price: otherwise nothing is saved and it returns 400 `PRICE_REQUIRED` (or `INVALID_PRICE`) with `catalogIds`. An existing item may omit price/brand to keep them; an empty brand means "sold under the composition name".
+- `GET /catalogue` → `{medicines:[{id,name (composition),strength,form,category,requiresPrescription,selected,brandName,manufacturer,price}]}` (brand/price/pack size `numberOfTablets` are this pharmacy's own, null if not ticked)
+- `PUT /selection` body `{items:[{catalogId, brandName?, price, manufacturer?, numberOfTablets?}]}` — the **complete** ticked set; unticked linked items are removed. A new item needs a price: otherwise nothing is saved and it returns 400 `PRICE_REQUIRED` (or `INVALID_PRICE`) with `catalogIds`. An existing item may omit price/brand to keep them; an empty brand means "sold under the composition name".
 - `POST /read-stock-file` multipart `file` (PDF/photo) → `{rows:[{name,strength,form,price}]}` (Gemini; rate limited)
 - `POST /match` body `{rows:[{name,strength?,form?,price?}]}` (max 5000) → `{matched:[{row,match:"exact"|"fuzzy",catalogId}], unmatched:[row]}`. Brand names are resolved to compositions via `utils/medicineBrands.ts`; a combination brand or a strength not in the catalogue is never guessed. Saves nothing.
 - `POST /requests` body `{items:[{name, price, strength?, form?, category?, requiresPrescription?, note?}]}` → `{created, alreadyRequested, alreadyInCatalogue, invalid}` (`invalid` includes rows with no price)
@@ -61,6 +61,7 @@ All JSON. Roles in brackets.
 - `GET /demo-locations` → `{locations:[{id,label,lat,lng}]}` (marina, deira, jumeirah, sharjah)
 - `GET /central-catalogue?search=&category=&demoLocation=marina` (or `lat=&lng=`) → medicines (one per composition) in the existing app `Medicine` shape (no pharmacy fields), `in_stock` = someone in range has it, `price` = the price at the pharmacy that would fulfil it
 - `POST /route-cart` [patient] body `{items:[{catalog_id,quantity}], demoLocation|location}` → `{packages:[{package,distanceKm,items:[{catalog_id,quantity,name,unit_price}]}], outOfStock:[catalogId]}` (preview only; `name` = the fulfilling pharmacy's brand, `unit_price` = its price)
+- `GET /compositions?search=&limit=&external=true` → catalogue compositions for the doctor's prescribing search (brand names are mapped to their composition; `external=true` adds RxNorm reference-only entries)
 - `POST /orders` [patient] — items may now be `{catalog_id, quantity}` plus `demoLocation` or `location:{lat,lng}`. Returns 400 `LOCATION_REQUIRED`, or 409 `OUT_OF_STOCK` with `outOfStock:[...]` (nothing is ordered). Otherwise the normal order, items split per pharmacy.
 
 ## Status: everything in the plan is built — it needs testing
@@ -95,11 +96,16 @@ All three workstreams are implemented and typecheck, but **none of the UI has be
 - **Sample demo files** (`demo-stock.xlsx`, a PDF) are not made yet.
 - **Seeded pharmacies have no logins.** To demo the pharmacy portal you need a real pharmacy account; run `migrateToCentralCatalogue.ts --demo-locations` or set its location in Settings.
 - **Onboarding is a prompt, not a gate:** a newly approved pharmacy sees the dashboard banner, but nothing forces the upload. If a hard gate is wanted, redirect to `/dashboard/stock` until `selected` is non-empty.
-- **Doctor/consultation orders and chat suggestions are routed too** (done): `POST /api/appointments/:id/order-medicines` now accepts `demoLocation`/`location`; each prescribed medicine is mapped to its composition (`resolveCatalogIdForProduct`: the product's `catalogId`, else its generic name / the composition a known brand maps to, same strength) and sent to the nearest pharmacy with stock — not necessarily the clinic's own pharmacy the doctor picked it from. Packs are sized from the chosen product's pack size. If something is unavailable nearby it returns `409 OUT_OF_STOCK` and orders nothing. A medicine with no matching composition keeps the product the doctor picked; a request without a location keeps the old behaviour (older app builds). Chat suggestions (`utils/pharmacyCatalogue.ts`) resolve to catalogue compositions (only ones orderable near the patient), falling back to the old product search for anything not yet catalogued; the chat request carries `demoLocation`. Remaining gaps: the amount shown on the post-consultation screens is still computed from the doctor's chosen products, so it can differ from the routed total; catalogue-linked products have no pack size (`numberOfTablets`), so prescribed quantities become 1 pack; the doctor portal still prescribes specific products rather than compositions.
+- **Doctor/consultation orders and chat suggestions are routed too** (done):
+  - **Prescribing by composition:** the doctor portal's medicine search (`components/video-call/AddMedicines.tsx`) now calls `GET /api/pharmacy/compositions` and saves `catalogId` on the EMR medicine (no pharmacy product is picked). Older prescriptions with only a `productId` still work (mapped to their composition, else kept as the product the doctor chose).
+  - **Exact amount:** `POST /api/appointments/:id/order-medicines/preview` (body `{medicineIds?, demoLocation|location}`) returns per-line brand, packs, pack size, unit price, line total, availability and a subtotal. It and the real order (`POST .../order-medicines`) both call `planConsultOrder` (`services/centralCatalogue.ts`), so the amount shown is the amount charged. The patient app's prescription screen (`diagnostics-medication.tsx`) uses it and re-asks when the selection or delivery area changes; unavailable medicines are flagged and left out. `order-medicines` returns `409 OUT_OF_STOCK` if something became unavailable, and `400 LOCATION_REQUIRED` for composition-prescribed medicines sent without a location.
+  - **Pack size:** a pharmacy records the units per pack for each brand it stocks ("10 Tablets"; `numberOfTablets` on `PUT /selection`, a "Pack size" column in My Stock, auto-filled from a "Pack size" column in uploaded files). A prescription of N units becomes `ceil(N / packSize)` packs **of the pharmacy that fulfils it**, so the same prescription needs different pack counts at different pharmacies. No pack size means one pack.
+  - **Chat suggestions** (`utils/pharmacyCatalogue.ts`) resolve to catalogue compositions that are orderable near the patient, falling back to the old product search for anything not yet catalogued; the chat request carries `demoLocation`.
+  - Remaining small gaps: VAT/consultation fee maths on the post-consultation screens is unchanged; an order placed after prices change between preview and payment is charged at the new price.
 - **Pharmacy `POST /api/pharmacy/products`** (add your own product) still exists in the backend, though the portal no longer links to it for pharmacies; decide whether to remove it.
 - **Catalogue is global**, not per organisation (pharmacy availability is still scoped to the org's pharmacies).
 - **Price shown while browsing is an estimate**: it is the nearest pharmacy's price for one unit. When several items are consolidated into one package the fulfilling pharmacy can differ from each item's nearest one, so the final price is only certain after checkout routes the cart.
-- **Pack size / manufacturer / image** are not in the catalogue any more (brand-specific). The pharmacy product still has `manufacturer`; pack size and image are unset for catalogue-linked rows.
+- **Manufacturer / image** are not in the catalogue any more (brand-specific); the pharmacy product can still carry a `manufacturer`. Pack size is recorded per pharmacy product (see above).
 - **Real GPS** is not implemented: the app sends a preset area id (`demoLocation`). The backend already accepts `location: {lat,lng}`; the app would need location permission + sending coordinates instead.
 - **Excel `.xls`** (old format) is not read; the portal asks for `.xlsx`/CSV. Admin catalogue import is CSV only.
 - The edit page for pharmacies' *legacy* (non-catalogue) products is unchanged.
@@ -124,6 +130,20 @@ To bring real existing medicines in instead: `migrateToCentralCatalogue.ts` (dry
 5. **Isotretinoin 20mg**: only the remote pharmacy has it → out of stock for everyone.
 6. **Amoxicillin 500mg + Metformin 500mg** in one cart from Marina → two packages.
 7. Pharmacy onboarding: upload a sample stock file → matched items pre-ticked, 2 unmatched requested → admin approves one with a price → it appears in that pharmacy's ticks. (Create `demo-stock.xlsx`/`.pdf` sample files for this; not made yet.)
+
+### Consultation demo (prescription ordered from the nearest pharmacy)
+1. Seed the catalogue and pharmacies (above), then create a finished consultation for your demo patient (their SuperTokens user id = the `id` of their `patients` document):
+   ```
+   cd backend
+   npx ts-node src/scripts/seedDemoConsultation.ts --patient <patientUserId>            # dry run
+   npx ts-node src/scripts/seedDemoConsultation.ts --patient <patientUserId> --apply
+   ```
+   It creates `demo-consult-<patientId>` with a prescription of Paracetamol 500mg ×21, Metformin 500mg ×60, Amoxicillin 500mg ×21, Isotretinoin 20mg ×30 and a free-text remedy, all by composition. `--reset` removes it.
+2. In the patient app open `/diagnostics-medication?appointmentId=demo-consult-<patientId>` (from consultation-complete, or a deep link).
+3. With the delivery area **Dubai Marina**: Paracetamol is supplied as Panadol in **3 packs of 10**; Metformin falls back to the Deira pharmacy (not stocked in Marina); Amoxicillin is Marina-only; **Isotretinoin shows "Not available near you right now"** and is left out of the amount.
+4. Switch the area to **Deira**: the same Paracetamol prescription becomes Calpol in **2 boxes of 20** at a different price — different brand, price and pack size, same prescription. The amount card updates.
+5. Continue/pay: the order is placed with exactly the previewed lines and total (check the pharmacy portal's Orders for each package).
+6. In the doctor portal, the in-call "Add Medicines" search now lists compositions ("Paracetamol 500mg", or type a brand like "Panadol") and shows "Prescribe by composition — the patient's nearest pharmacy supplies it".
 
 ## Working rules
 - Never commit secrets or `.env` values; no real patient data. Ask before pushing, deploying or changing Cloud Run settings.

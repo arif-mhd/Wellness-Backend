@@ -84,6 +84,12 @@ const BRANDS: Record<string, Partial<Record<string, string>>> = {
   "Amlodipine 5mg":     { [MARINA]: "Norvasc", [JUMEIRAH]: "Amlong" },
 };
 
+// Units per pack differ by pharmacy too (one sells strips of 10, another boxes of 20),
+// so the same prescription needs a different number of packs depending on who fulfils it.
+const PACK_UNITS: Record<string, number> = { [MARINA]: 10, [JUMEIRAH]: 10, [DEIRA]: 20, [SHARJAH]: 15, [REMOTE]: 10 };
+const packFor = (pharmacyId: string, form: string): string | null =>
+  /^(tablet|capsule)$/i.test(form) ? `${PACK_UNITS[pharmacyId] ?? 10} ${form}s` : null;
+
 const priceFor = (pharmacyId: string, reference: number) => Math.round(reference * (PRICE_FACTOR[pharmacyId] ?? 1) * 2) / 2;
 
 // Hand-placed cases for the demo story; everything else is spread by a stable rule.
@@ -140,7 +146,7 @@ async function main() {
       await pharmacyProductsContainer.items.upsert({
         id: linkedProductId(pharmacyId, med.id), pharmacyId, catalogId: med.id, name: brand ?? med.name, brandName: brand,
         strength: med.strength, category: med.category, description: null, genericName: med.name, brandNames: [],
-        manufacturer: null, numberOfTablets: null,
+        manufacturer: null, numberOfTablets: packFor(pharmacyId, form),
         price: priceFor(pharmacyId, price), requiresPrescription: med.requiresPrescription, imageUrl: null, productSummary: null,
         recommendedFor: null, benefits: null, sideEffects: null, howToUse: null, batchNumber: null, expiryDate: null,
         inStock: true, status: "approved", flagged: false, flaggedAt: null, flaggedBy: null, flagReason: null,

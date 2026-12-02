@@ -6,6 +6,8 @@ export interface UploadRow {
   form?: string | null;
   /** The pharmacy's own price for it, when the file has one. */
   price?: number | null;
+  /** Units in one pack ("10 Tablets"), when the file says. */
+  packSize?: string | null;
 }
 
 export interface CatalogRef {

@@ -7,6 +7,8 @@ export interface StockRow {
   form?: string | null;
   /** The pharmacy's own price, when the file has a price column. */
   price?: number | null;
+  /** Units in one pack ("10 Tablets"), when the file says. */
+  packSize?: string | null;
 }
 
 const STRENGTH_RE = /\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu|%)/gi;
@@ -70,6 +72,7 @@ export function parseCsv(text: string): string[][] {
 const NAME_HEADERS = ["name", "medicine", "medicinename", "drug", "drugname", "item", "itemname", "product", "productname", "description"];
 const STRENGTH_HEADERS = ["strength", "dose", "dosage", "power"];
 const FORM_HEADERS = ["form", "dosageform", "type", "presentation"];
+const PACK_HEADERS = ["packsize", "pack", "unitsperpack", "tabletsperpack", "qtyperpack", "numberoftablets"];
 const PRICE_HEADERS = ["price", "sellingprice", "unitprice", "rate", "mrp", "priceaed", "retailprice"];
 
 // Turns a grid of cells (first row = headers) into medicine rows. Columns are
@@ -88,6 +91,7 @@ export function gridToStockRows(grid: unknown[][]): StockRow[] {
   const strengthCol = find(STRENGTH_HEADERS);
   const formCol = find(FORM_HEADERS);
   const priceCol = find(PRICE_HEADERS);
+  const packCol = find(PACK_HEADERS);
 
   let body = cells.slice(1);
   if (nameCol < 0) {
@@ -104,10 +108,11 @@ export function gridToStockRows(grid: unknown[][]): StockRow[] {
     const strength = strengthCol >= 0 ? r[strengthCol] || null : null;
     const form = formCol >= 0 ? r[formCol] || null : null;
     const price = priceCol >= 0 ? parsePriceCell(r[priceCol]) : null;
+    const packSize = packCol >= 0 ? r[packCol] || null : null;
     const key = `${name.toLowerCase()}|${(strength ?? "").toLowerCase().replace(/\s+/g, "")}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    rows.push({ name, strength, form, price });
+    rows.push({ name, strength, form, price, packSize });
   }
   return rows;
 }
