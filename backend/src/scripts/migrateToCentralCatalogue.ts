@@ -32,7 +32,7 @@ async function main() {
   // else the single generic a known brand maps to ("Panadol" -> Paracetamol),
   // else its own name. Products are grouped by composition + strength so one
   // catalogue item is made per composition.
-  const titleCase = (t: string) => t.replace(/\w/g, (c) => c.toUpperCase());
+  const titleCase = (t: string) => t.replace(/\b\w/g, (c) => c.toUpperCase());
   const compositionOf = (p: any): string => {
     const generic = typeof p.genericName === "string" ? p.genericName.trim() : "";
     if (generic) return generic;
