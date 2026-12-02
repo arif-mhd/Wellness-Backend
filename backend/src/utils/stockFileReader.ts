@@ -17,6 +17,7 @@ const STOCK_SCHEMA = {
           name: { type: "STRING", description: "Medicine name without the strength" },
           strength: { type: "STRING", description: "e.g. 500mg, 10mg/5ml, 1%. Empty if none." },
           form: { type: "STRING", description: "Tablet, Capsule, Syrup, Cream, Injection... Empty if none." },
+          price: { type: "NUMBER", description: "The pharmacy's selling price for one pack, as a plain number. Omit if not shown." },
         },
         required: ["name"],
       },
@@ -28,7 +29,8 @@ const STOCK_SCHEMA = {
 const PROMPT =
   "This document is a pharmacy's stock or price list. List every distinct medicine in it. " +
   "For each give the medicine name (without strength), strength and dosage form when stated. " +
-  "Ignore prices, quantities, batch numbers, headers, totals and anything that is not a medicine. " +
+  "Give the selling price for one pack when the list shows one. " +
+  "Ignore quantities, batch numbers, headers, totals and anything that is not a medicine. " +
   "Do not invent medicines or strengths that are not written in the document.";
 
 // Cleans whatever the model returned: trims, drops blanks and obvious junk,
@@ -42,10 +44,11 @@ export function shapeStockRows(parsed: any, max = 5000): UploadRow[] {
     if (name.length < 2 || name.length > 120) continue;
     const strength = typeof m?.strength === "string" && m.strength.trim() ? m.strength.trim() : null;
     const form = typeof m?.form === "string" && m.form.trim() ? m.form.trim() : null;
+    const price = typeof m?.price === "number" && Number.isFinite(m.price) && m.price >= 0 ? m.price : null;
     const key = `${name.toLowerCase()}|${(strength ?? "").toLowerCase().replace(/\s+/g, "")}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    rows.push({ name, strength, form });
+    rows.push({ name, strength, form, price });
     if (rows.length >= max) break;
   }
   return rows;

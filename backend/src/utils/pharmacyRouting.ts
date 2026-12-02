@@ -12,12 +12,19 @@ export interface CartLine {
 export interface StockOffer {
   pharmacyId: string;
   productId: string;
+  /** The pharmacy's own price and brand for this composition. */
+  price?: number;
+  name?: string;
 }
 
 export interface RoutedLine {
   catalogId: string;
   productId: string;
   quantity: number;
+  /** Price per unit at the chosen pharmacy (pharmacies price their own brands). */
+  unitPrice: number | null;
+  /** What the chosen pharmacy sells it as (its brand), if known. */
+  name: string | null;
 }
 
 export interface RoutedPackage {
@@ -85,18 +92,24 @@ export function routeCart(input: RoutingInput): RoutingResult {
   }
 
   const packages = new Map<string, RoutedPackage>();
-  const add = (pharmacyId: string, km: number, line: CartLine, productId: string) => {
-    if (!packages.has(pharmacyId)) packages.set(pharmacyId, { pharmacyId, distanceKm: round1(km), lines: [] });
-    packages.get(pharmacyId)!.lines.push({ catalogId: line.catalogId, productId, quantity: line.quantity });
+  const add = (km: number, line: CartLine, offer: StockOffer) => {
+    if (!packages.has(offer.pharmacyId)) packages.set(offer.pharmacyId, { pharmacyId: offer.pharmacyId, distanceKm: round1(km), lines: [] });
+    packages.get(offer.pharmacyId)!.lines.push({
+      catalogId: line.catalogId,
+      productId: offer.productId,
+      quantity: line.quantity,
+      unitPrice: offer.price ?? null,
+      name: offer.name ?? null,
+    });
   };
 
   if (coverAll && coverAll.km <= worstNearestKm) {
     for (const l of orderable) {
       const offer = candidates.get(l.catalogId)!.find((o) => o.pharmacyId === coverAll!.pharmacyId)!;
-      add(offer.pharmacyId, offer.km, l, offer.productId);
+      add(offer.km, l, offer);
     }
   } else {
-    for (const { line, offer } of nearest) add(offer.pharmacyId, offer.km, line, offer.productId);
+    for (const { line, offer } of nearest) add(offer.km, line, offer);
   }
 
   return {

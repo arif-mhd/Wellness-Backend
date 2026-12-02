@@ -5,9 +5,11 @@ import { requireRole } from "../middleware/requireRole";
 import {
   listCatalog,
   setPharmacySelection,
-  getPharmacyCatalogIds,
+  getPharmacySelection,
   createMedicineRequest,
+  SelectionError,
 } from "../services/centralCatalogue";
+import { genericsForBrand } from "../utils/medicineBrands";
 import { matchRowsToCatalog, UploadRow } from "../utils/catalogMatching";
 import { extractStockRows, StockReadError, STOCK_FILE_MIME } from "../utils/stockFileReader";
 import multer from "multer";
@@ -17,36 +19,48 @@ const router = Router();
 router.use(requireRole("pharmacy"));
 
 const fail = (res: Response, err: unknown, label: string) => {
+  if (err instanceof SelectionError) {
+    res.status(400).json({ error: err.message, code: err.code, catalogIds: err.catalogIds });
+    return;
+  }
   console.error(label, err);
   res.status(500).json({ error: "Internal server error" });
 };
 
-// GET /api/pharmacy/inventory/catalogue — the whole central list with this
-// pharmacy's ticks. Prices are the admin's; the pharmacy cannot change them.
+// GET /api/pharmacy/inventory/catalogue — the whole central list (compositions,
+// no brands) with this pharmacy's ticks. For a ticked composition the pharmacy's
+// own brand and price are returned.
 router.get("/catalogue", async (req: SessionRequest, res: Response) => {
   try {
     const pharmacyId = req.session!.getUserId();
-    const [catalog, selected] = await Promise.all([listCatalog(), getPharmacyCatalogIds(pharmacyId)]);
-    const picked = new Set(selected);
+    const [catalog, selection] = await Promise.all([listCatalog(), getPharmacySelection(pharmacyId)]);
     res.json({
-      medicines: catalog.map((m) => ({
-        id: m.id, name: m.name, strength: m.strength, form: m.form, category: m.category,
-        requiresPrescription: m.requiresPrescription, price: m.price, selected: picked.has(m.id),
-      })),
+      medicines: catalog.map((m) => {
+        const mine = selection.get(m.id);
+        return {
+          id: m.id, name: m.name, strength: m.strength, form: m.form, category: m.category,
+          requiresPrescription: m.requiresPrescription, selected: !!mine,
+          brandName: mine?.brandName ?? null, manufacturer: mine?.manufacturer ?? null,
+          price: typeof mine?.price === "number" ? mine.price : null,
+        };
+      }),
     });
   } catch (err) { fail(res, err, "Inventory catalogue error:"); }
 });
 
-// PUT /api/pharmacy/inventory/selection — body { catalogIds: string[] }.
-// The list is the complete set of ticked medicines.
+// PUT /api/pharmacy/inventory/selection — body { items: [{ catalogId, brandName?, price, manufacturer? }] }.
+// The list is the complete set of ticked medicines. Each one needs the
+// pharmacy's own price (brand is optional: empty means sold under the
+// composition name). Nothing is saved if any price is missing -> 400 PRICE_REQUIRED
+// with the offending `catalogIds`.
 router.put("/selection", async (req: SessionRequest, res: Response) => {
   try {
-    const ids = req.body?.catalogIds;
-    if (!Array.isArray(ids) || ids.some((i) => typeof i !== "string")) {
-      res.status(400).json({ error: "catalogIds must be an array of ids." });
+    const items = req.body?.items;
+    if (!Array.isArray(items) || items.some((i) => !i || typeof i.catalogId !== "string")) {
+      res.status(400).json({ error: "items must be an array of { catalogId, brandName?, price }." });
       return;
     }
-    const result = await setPharmacySelection(req.session!.getUserId(), ids);
+    const result = await setPharmacySelection(req.session!.getUserId(), items);
     res.json({ status: "OK", ...result });
   } catch (err) { fail(res, err, "Inventory selection error:"); }
 });
@@ -91,7 +105,7 @@ router.post("/match", async (req: SessionRequest, res: Response) => {
     if (!rows.length) { res.status(400).json({ error: "rows must be a non-empty array." }); return; }
     if (rows.length > 5000) { res.status(400).json({ error: "At most 5000 rows per upload." }); return; }
     const catalog = await listCatalog();
-    const results = matchRowsToCatalog(rows, catalog);
+    const results = matchRowsToCatalog(rows, catalog, genericsForBrand);
     res.json({
       matched: results.filter((r) => r.match !== "none"),
       unmatched: results.filter((r) => r.match === "none").map((r) => r.row),
@@ -99,7 +113,9 @@ router.post("/match", async (req: SessionRequest, res: Response) => {
   } catch (err) { fail(res, err, "Inventory match error:"); }
 });
 
-// POST /api/pharmacy/inventory/requests — body { items: [{name, strength?, form?, category?, requiresPrescription?, note?}] }
+// POST /api/pharmacy/inventory/requests — body { items: [{name, price, strength?, form?, category?, requiresPrescription?, note?}] }
+// `name` is the medicine as the pharmacy sells it (usually the brand) and
+// `price` is its own price — both carry over when the admin approves.
 router.post("/requests", async (req: SessionRequest, res: Response) => {
   try {
     const pharmacyId = req.session!.getUserId();
@@ -109,7 +125,13 @@ router.post("/requests", async (req: SessionRequest, res: Response) => {
     const outcome = { created: 0, alreadyRequested: 0, alreadyInCatalogue: [] as string[], invalid: 0 };
     for (const item of items) {
       if (!item?.name || typeof item.name !== "string" || !item.name.trim()) { outcome.invalid++; continue; }
-      const r = await createMedicineRequest(pharmacyId, item);
+      let r;
+      try {
+        r = await createMedicineRequest(pharmacyId, item);
+      } catch {
+        outcome.invalid++; // e.g. no price
+        continue;
+      }
       if (r.kind === "created") outcome.created++;
       else if (r.kind === "already_requested") outcome.alreadyRequested++;
       else outcome.alreadyInCatalogue.push(r.catalogId);

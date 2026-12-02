@@ -13,7 +13,7 @@
     "migrate:vaccination-approvals": "ts-node --transpile-only src/data/migrateVaccinationApprovalStatus.ts",
     "migrate:vaccine-catalog-links": "ts-node --transpile-only src/data/migrateVaccineCatalogLinks.ts",
     "otp": "ts-node scripts/fetch-otp.ts",
-    "test": "node --require ts-node/register/transpile-only --test src/services/eidVerification/eidVerification.test.ts src/routes/familyIdVerification.test.ts src/routes/patientsFamily.test.ts src/utils/pharmacyRouting.test.ts src/utils/catalogMatching.test.ts src/utils/stockFileReader.test.ts",
+    "test": "node --require ts-node/register/transpile-only --test src/services/eidVerification/eidVerification.test.ts src/routes/familyIdVerification.test.ts src/routes/patientsFamily.test.ts src/utils/pharmacyRouting.test.ts src/utils/catalogMatching.test.ts src/utils/stockFileReader.test.ts src/utils/catalogCore.test.ts",
     "build": "tsc && node -e \"const fs=require('fs');fs.mkdirSync('dist/assets',{recursive:true});fs.copyFileSync('src/assets/wellness-logo.png','dist/assets/wellness-logo.png')\"",
     "start": "node dist/index.js"
   },

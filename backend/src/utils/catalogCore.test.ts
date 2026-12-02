@@ -1,0 +1,95 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildCatalogMedicine,
+  validateCatalogMedicine,
+  parsePrice,
+  buildLinkedProduct,
+  planSelection,
+  linkedProductId,
+  CatalogMedicine,
+} from "./catalogCore";
+
+const para = buildCatalogMedicine({ name: "Paracetamol", strength: "500mg", form: "Tablet", requiresPrescription: false });
+const amox = buildCatalogMedicine({ name: "Amoxicillin", strength: "500mg", requiresPrescription: true });
+
+test("a catalogue entry is a composition: no brand or price is needed or stored", () => {
+  assert.equal(validateCatalogMedicine(para), null);
+  assert.equal((para as any).price, undefined);
+  assert.equal((para as any).brandNames, undefined);
+  assert.equal(para.key, "paracetamol 500mg");
+  assert.equal(para.category, "General");
+  assert.equal(amox.category, "Prescription");
+  assert.match(validateCatalogMedicine(buildCatalogMedicine({ name: "  " })) ?? "", /composition/);
+});
+
+test("parsePrice treats null and blank as 'no price', never zero", () => {
+  assert.equal(parsePrice(undefined), null);
+  assert.equal(parsePrice(null), null);
+  assert.equal(parsePrice(""), null);
+  assert.equal(parsePrice("12.5"), 12.5);
+  assert.equal(parsePrice(0), 0);
+  assert.ok(Number.isNaN(parsePrice("abc") as number));
+  assert.ok(Number.isNaN(parsePrice(-1) as number));
+});
+
+test("a pharmacy's own brand and price go on its product; composition details come from the catalogue", () => {
+  const doc = buildLinkedProduct({ pharmacyId: "ph1", cat: para, item: { catalogId: para.id, brandName: " Panadol ", price: "9.5", manufacturer: "GSK" }, live: true, now: "T" });
+  assert.equal(doc.id, linkedProductId("ph1", para.id));
+  assert.equal(doc.name, "Panadol");
+  assert.equal(doc.brandName, "Panadol");
+  assert.equal(doc.genericName, "Paracetamol");
+  assert.equal(doc.strength, "500mg");
+  assert.equal(doc.price, 9.5);
+  assert.equal(doc.status, "approved");
+  assert.equal(doc.requiresPrescription, false);
+});
+
+test("no brand means it is sold under the composition name", () => {
+  const doc = buildLinkedProduct({ pharmacyId: "ph1", cat: para, item: { catalogId: para.id, price: 7 }, live: false, now: "T" });
+  assert.equal(doc.name, "Paracetamol");
+  assert.equal(doc.brandName, null);
+  assert.equal(doc.status, "pending_approval");
+});
+
+test("re-saving keeps the pharmacy's brand, price and in-stock toggle unless new ones are given", () => {
+  const first = buildLinkedProduct({ pharmacyId: "ph1", cat: para, item: { catalogId: para.id, brandName: "Panadol", price: 9.5 }, live: true, now: "T1" });
+  const out = { ...first, inStock: false };
+  const again = buildLinkedProduct({ pharmacyId: "ph1", cat: para, prev: out, item: { catalogId: para.id }, live: true, now: "T2" });
+  assert.equal(again.brandName, "Panadol");
+  assert.equal(again.price, 9.5);
+  assert.equal(again.inStock, false);
+  assert.equal(again.createdAt, "T1");
+  const repriced = buildLinkedProduct({ pharmacyId: "ph1", cat: para, prev: out, item: { catalogId: para.id, price: 11, brandName: "" }, live: true, now: "T3" });
+  assert.equal(repriced.price, 11);
+  assert.equal(repriced.name, "Paracetamol", "clearing the brand falls back to the composition");
+});
+
+test("the admin renaming the composition never overwrites a pharmacy's brand or price", () => {
+  const first = buildLinkedProduct({ pharmacyId: "ph1", cat: para, item: { catalogId: para.id, brandName: "Panadol", price: 9.5 }, live: true, now: "T1" });
+  const renamed: CatalogMedicine = { ...para, name: "Acetaminophen" };
+  const doc = buildLinkedProduct({ pharmacyId: "ph1", cat: renamed, prev: first, item: { catalogId: para.id }, live: true, now: "T2" });
+  assert.equal(doc.name, "Panadol");
+  assert.equal(doc.price, 9.5);
+  assert.equal(doc.genericName, "Acetaminophen");
+});
+
+test("a selection is rejected before anything is saved when a new item has no price", () => {
+  const byId = new Map([[para.id, para], [amox.id, amox]]);
+  const existing = new Map([[para.id, { catalogId: para.id, price: 8 }]]);
+  const plan = planSelection(
+    [{ catalogId: para.id }, { catalogId: amox.id }, { catalogId: "ghost", price: 3 }],
+    byId,
+    existing
+  );
+  assert.deepEqual(plan.missingPrice, [amox.id], "already-priced items may omit the price; new ones may not");
+  assert.deepEqual(plan.unknown, ["ghost"]);
+  assert.deepEqual(plan.wanted.map((i) => i.catalogId), [para.id, amox.id]);
+});
+
+test("invalid prices are reported, and a zero price is allowed", () => {
+  const byId = new Map([[para.id, para], [amox.id, amox]]);
+  const plan = planSelection([{ catalogId: para.id, price: "abc" }, { catalogId: amox.id, price: 0 }], byId, new Map());
+  assert.deepEqual(plan.invalidPrice, [para.id]);
+  assert.deepEqual(plan.missingPrice, []);
+});

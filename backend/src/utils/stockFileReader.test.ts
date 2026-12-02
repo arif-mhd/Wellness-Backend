@@ -26,3 +26,15 @@ test("caps the number of rows", () => {
   const medicines = Array.from({ length: 50 }, (_, i) => ({ name: `Drug ${i}` }));
   assert.equal(shapeStockRows({ medicines }, 10).length, 10);
 });
+
+test("keeps a valid price and drops nonsense prices", () => {
+  const rows = shapeStockRows({
+    medicines: [
+      { name: "Panadol", strength: "500mg", price: 12.5 },
+      { name: "Brufen", price: -3 },
+      { name: "Augmentin", price: "12" },
+      { name: "Zyrtec" },
+    ],
+  });
+  assert.deepEqual(rows.map((r) => r.price), [12.5, null, null, null]);
+});

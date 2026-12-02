@@ -11,15 +11,32 @@ import {
   syncCatalogToProducts,
   addPharmacyCatalogItem,
   CatalogMedicine,
+  SelectionError,
 } from "../services/centralCatalogue";
+import { medicineKey } from "../utils/pharmacyRouting";
 
 const router = Router();
 router.use(requireRole("admin"));
 
 const fail = (res: Response, err: unknown, label: string) => {
+  if (err instanceof SelectionError) { res.status(400).json({ error: err.message, code: err.code }); return; }
   console.error(label, err);
   res.status(500).json({ error: "Internal server error" });
 };
+
+// What the requesting pharmacy sells the medicine as, and at what price. The
+// brand is the name it asked for unless that is just the composition itself.
+function stockItemFromRequest(request: any, cat: { id: string; name: string; strength: string | null }) {
+  const sameAsComposition = medicineKey(request.name, request.strength) === medicineKey(cat.name, cat.strength);
+  return { catalogId: cat.id, brandName: sameAsComposition ? null : request.name, price: request.price };
+}
+
+// A request created before pharmacies priced their own stock has no price to carry over.
+function requireRequestPrice(request: any, res: Response): boolean {
+  if (typeof request.price === "number" && request.price >= 0) return true;
+  res.status(400).json({ error: "This request has no price from the pharmacy. Ask them to send it again with their price." });
+  return false;
+}
 
 // GET /api/admin/catalogue
 router.get("/", async (req: SessionRequest, res: Response) => {
@@ -96,8 +113,10 @@ async function loadPendingRequest(pharmacyId: string, id: string) {
 const finish = async (request: any, patch: object) =>
   medicineRequestsContainer.items.upsert({ ...request, ...patch, resolvedAt: new Date().toISOString() });
 
-// POST .../requests/:pharmacyId/:id/approve — adds it to the catalogue at the
-// admin's price and stocks it for the requesting pharmacy.
+// POST .../requests/:pharmacyId/:id/approve — adds the composition to the
+// catalogue and stocks it for the requesting pharmacy under the brand and at
+// the price that pharmacy gave. Body may correct `name` (the composition: the
+// request usually carries a brand), `strength`, `form`, `category`, `requiresPrescription`.
 router.post("/requests/:pharmacyId/:id/approve", async (req: SessionRequest, res: Response) => {
   try {
     const request = await loadPendingRequest(req.params.pharmacyId, req.params.id);
@@ -108,7 +127,7 @@ router.post("/requests/:pharmacyId/:id/approve", async (req: SessionRequest, res
       form: request.form,
       category: request.category,
       requiresPrescription: request.requiresPrescription,
-      ...req.body, // admin supplies the price (required) and may correct any field
+      ...req.body, // the admin corrects the composition name and details as needed
     });
     const invalid = validateCatalogMedicine(med);
     if (invalid) { res.status(400).json({ error: invalid }); return; }
@@ -116,8 +135,9 @@ router.post("/requests/:pharmacyId/:id/approve", async (req: SessionRequest, res
       res.status(409).json({ error: "Already in the catalogue - use merge instead." });
       return;
     }
+    if (!requireRequestPrice(request, res)) return;
     await catalogMedicinesContainer.items.upsert(med);
-    await addPharmacyCatalogItem(request.pharmacyId, med.id);
+    await addPharmacyCatalogItem(request.pharmacyId, stockItemFromRequest(request, med));
     await finish(request, { status: "approved", resolvedCatalogId: med.id, adminNote: req.body?.adminNote ?? null });
     logActivity({ source: "admin", action: "Medicine Request Approved", details: med.name, performedBy: "Admin", performedById: req.session!.getUserId(), entityType: "catalogMedicine", entityId: med.id });
     res.json({ status: "OK", medicine: med });
@@ -134,7 +154,8 @@ router.post("/requests/:pharmacyId/:id/merge", async (req: SessionRequest, res: 
       ? await catalogMedicinesContainer.item(catalogId, catalogId).read()
       : { resource: undefined };
     if (!cat || cat.status !== "active") { res.status(400).json({ error: "catalogId must be an active catalogue item." }); return; }
-    await addPharmacyCatalogItem(request.pharmacyId, catalogId);
+    if (!requireRequestPrice(request, res)) return;
+    await addPharmacyCatalogItem(request.pharmacyId, stockItemFromRequest(request, cat));
     await finish(request, { status: "merged", resolvedCatalogId: catalogId, adminNote: req.body?.adminNote ?? null });
     res.json({ status: "OK", catalogId });
   } catch (err) { fail(res, err, "Medicine request merge error:"); }
@@ -152,7 +173,7 @@ router.post("/requests/:pharmacyId/:id/reject", async (req: SessionRequest, res:
   } catch (err) { fail(res, err, "Medicine request reject error:"); }
 });
 
-// PUT /api/admin/catalogue/:id — price changes propagate to every linked pharmacy row.
+// PUT /api/admin/catalogue/:id — composition changes propagate to every linked pharmacy row (never their brand or price).
 router.put("/:id", async (req: SessionRequest, res: Response) => {
   try {
     const { resource: existing } = await catalogMedicinesContainer.item(req.params.id, req.params.id).read();

@@ -1,6 +1,9 @@
 // Demo data for the central catalogue + nearest-pharmacy flow. Mock only: the
 // pharmacies are plain documents with fixed coordinates (no login accounts).
 //
+// The catalogue holds COMPOSITIONS only. Each demo pharmacy sells its own brand
+// of a composition at its own price, so the same medicine differs by pharmacy.
+//
 //   npx ts-node src/scripts/seedCentralCatalogueDemo.ts            # dry run
 //   npx ts-node src/scripts/seedCentralCatalogueDemo.ts --apply    # write
 //   npx ts-node src/scripts/seedCentralCatalogueDemo.ts --reset    # delete the demo data again
@@ -27,7 +30,8 @@ const PHARMACIES = [
 ];
 const [MARINA, JUMEIRAH, DEIRA, SHARJAH, REMOTE] = PHARMACIES.map((p) => p.id);
 
-// [name, strength, form, category, requiresPrescription, price AED]
+// [composition, strength, form, category, requiresPrescription, reference price AED]
+// The reference price is only the base each pharmacy's own price is derived from.
 type Row = [string, string, string, string, boolean, number];
 const OTC = "Over the counter";
 const RX = "Prescription";
@@ -62,6 +66,25 @@ const MEDICINES: Row[] = [
   ["Diclofenac Gel", "1%", "Gel", RX, true, 23], ["Mometasone Nasal Spray", "50mcg", "Spray", RX, true, 66],
   ["Ondansetron", "4mg", "Tablet", RX, true, 42], ["Fluconazole", "150mg", "Capsule", RX, true, 37],
 ];
+
+// Each pharmacy's pricing relative to the reference price.
+const PRICE_FACTOR: Record<string, number> = {
+  [MARINA]: 1.0, [JUMEIRAH]: 1.1, [DEIRA]: 0.95, [SHARJAH]: 0.9, [REMOTE]: 1.0,
+};
+
+// Brands a pharmacy sells a composition under (missing = sold under the composition name).
+const BRANDS: Record<string, Partial<Record<string, string>>> = {
+  "Paracetamol 500mg":  { [MARINA]: "Panadol", [JUMEIRAH]: "Adol", [DEIRA]: "Calpol", [SHARJAH]: "Fevadol" },
+  "Ibuprofen 400mg":    { [MARINA]: "Brufen", [JUMEIRAH]: "Nurofen", [DEIRA]: "Advil" },
+  "Cetirizine 10mg":    { [MARINA]: "Zyrtec", [DEIRA]: "Alerid" },
+  "Omeprazole 20mg":    { [MARINA]: "Losec", [JUMEIRAH]: "Omez" },
+  "Amoxicillin 500mg":  { [MARINA]: "Amoxil" },
+  "Metformin 500mg":    { [DEIRA]: "Glucophage", [SHARJAH]: "Cetapin" },
+  "Atorvastatin 20mg":  { [MARINA]: "Lipitor", [JUMEIRAH]: "Atorva", [DEIRA]: "Lipitor" },
+  "Amlodipine 5mg":     { [MARINA]: "Norvasc", [JUMEIRAH]: "Amlong" },
+};
+
+const priceFor = (pharmacyId: string, reference: number) => Math.round(reference * (PRICE_FACTOR[pharmacyId] ?? 1) * 2) / 2;
 
 // Hand-placed cases for the demo story; everything else is spread by a stable rule.
 const PLACED: Record<string, string[]> = {
@@ -101,7 +124,7 @@ async function main() {
 
   for (let i = 0; i < MEDICINES.length; i++) {
     const [name, strength, form, category, rx, price] = MEDICINES[i];
-    const med = buildCatalogMedicine({ name, strength: strength || null, form, category, requiresPrescription: rx, price });
+    const med = buildCatalogMedicine({ name, strength: strength || null, form, category, requiresPrescription: rx });
     med.id = `demo-med-${String(i + 1).padStart(3, "0")}`; // fixed id keeps re-runs idempotent
     if (RESET) {
       await catalogMedicinesContainer.item(med.id, med.id).delete().catch(() => {});
@@ -112,10 +135,13 @@ async function main() {
     for (const pharmacyId of stockedBy(name, strength, i)) {
       products++;
       if (!APPLY) continue;
+      const label = `${name}${strength ? " " + strength : ""}`;
+      const brand = BRANDS[label]?.[pharmacyId] ?? null;
       await pharmacyProductsContainer.items.upsert({
-        id: linkedProductId(pharmacyId, med.id), pharmacyId, catalogId: med.id, name: med.name, strength: med.strength,
-        category: med.category, description: null, genericName: null, brandNames: [], manufacturer: null, numberOfTablets: null,
-        price: med.price, requiresPrescription: med.requiresPrescription, imageUrl: null, productSummary: null,
+        id: linkedProductId(pharmacyId, med.id), pharmacyId, catalogId: med.id, name: brand ?? med.name, brandName: brand,
+        strength: med.strength, category: med.category, description: null, genericName: med.name, brandNames: [],
+        manufacturer: null, numberOfTablets: null,
+        price: priceFor(pharmacyId, price), requiresPrescription: med.requiresPrescription, imageUrl: null, productSummary: null,
         recommendedFor: null, benefits: null, sideEffects: null, howToUse: null, batchNumber: null, expiryDate: null,
         inStock: true, status: "approved", flagged: false, flaggedAt: null, flaggedBy: null, flagReason: null,
         createdAt: now, approvedAt: now, approvedBy: "demo-seed", rejectedAt: null, rejectedReason: null, isDemo: true,

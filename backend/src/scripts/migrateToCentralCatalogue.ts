@@ -4,14 +4,17 @@
 //   npx ts-node src/scripts/migrateToCentralCatalogue.ts --apply    # writes
 //   ... --apply --demo-locations   # also gives pharmacies with no coordinates a demo location
 //
-// For every pharmacy product that has no catalogId yet: find the catalogue item
-// with the same name + strength, or create one (price taken from the lowest
-// existing price among pharmacies for that medicine), then link the product to
-// it. Prescription-only status is kept as-is. Safe to re-run.
+// For every pharmacy product that has no catalogId yet: work out its
+// COMPOSITION (the product's generic name, else its own name), find the catalogue
+// item with the same composition + strength or create one, then link the product
+// to it. The catalogue carries no brand or price: a product keeps its own name as
+// its brand (when that differs from the composition) and its own price.
+// Prescription-only status is kept as-is. Safe to re-run.
 import "dotenv/config";
 import { catalogMedicinesContainer, pharmacyProductsContainer, pharmaciesContainer } from "../config/cosmos";
 import { buildCatalogMedicine, CatalogMedicine } from "../services/centralCatalogue";
 import { medicineKey } from "../utils/pharmacyRouting";
+import { genericsForBrand } from "../utils/medicineBrands";
 import { DEMO_LOCATIONS } from "../utils/geo";
 
 const APPLY = process.argv.includes("--apply");
@@ -25,34 +28,41 @@ async function main() {
   const { resources: existingCatalog } = await catalogMedicinesContainer.items.query("SELECT * FROM c").fetchAll();
   const byKey = new Map<string, CatalogMedicine>((existingCatalog as CatalogMedicine[]).map((c) => [c.key, c]));
 
-  // Group unlinked products by key so one catalogue item is made per medicine.
-  const groups = new Map<string, any[]>();
+  // The composition a product stands for: its generic name when it has one,
+  // else the single generic a known brand maps to ("Panadol" -> Paracetamol),
+  // else its own name. Products are grouped by composition + strength so one
+  // catalogue item is made per composition.
+  const titleCase = (t: string) => t.replace(/\w/g, (c) => c.toUpperCase());
+  const compositionOf = (p: any): string => {
+    const generic = typeof p.genericName === "string" ? p.genericName.trim() : "";
+    if (generic) return generic;
+    const viaBrand = genericsForBrand(String(p.name ?? ""));
+    return viaBrand.length === 1 ? titleCase(viaBrand[0]) : String(p.name).trim();
+  };
+  // Strip the strength out of a name ("Panadol 500mg" -> "Panadol") so the brand and composition read cleanly.
+  const stripStrength = (t: string) => t.replace(/\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu|%)/gi, " ").replace(/\s+/g, " ").trim();
+
+  const groups = new Map<string, { composition: string; products: any[] }>();
   for (const p of unlinked) {
-    const key = medicineKey(p.name, p.strength);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(p);
+    const composition = stripStrength(compositionOf(p)) || compositionOf(p);
+    const key = medicineKey(composition, p.strength);
+    if (!groups.has(key)) groups.set(key, { composition, products: [] });
+    groups.get(key)!.products.push(p);
   }
 
   let createdCount = 0;
   let linkedCount = 0;
-  for (const [key, group] of groups) {
+  for (const [key, { composition, products: group }] of groups) {
     let cat = byKey.get(key);
     if (!cat) {
       const first = group[0];
-      const price = Math.min(...group.map((p) => Number(p.price)).filter((n) => Number.isFinite(n) && n >= 0));
       cat = buildCatalogMedicine({
-        name: first.name,
+        name: composition,
         strength: first.strength,
         category: first.category,
-        genericName: first.genericName,
-        brandNames: first.brandNames,
-        manufacturer: first.manufacturer,
         description: first.description,
-        numberOfTablets: first.numberOfTablets,
-        price: Number.isFinite(price) ? price : 0,
         // Any pharmacy flagging it prescription-only makes the catalogue item prescription-only.
         requiresPrescription: group.some((p) => p.requiresPrescription ?? p.category === "Prescription"),
-        imageUrl: group.find((p) => p.imageUrl)?.imageUrl,
         productSummary: first.productSummary,
         recommendedFor: first.recommendedFor,
         benefits: first.benefits,
@@ -61,17 +71,21 @@ async function main() {
       });
       byKey.set(key, cat);
       createdCount++;
-      console.log(`  + catalogue: ${cat.name}${cat.strength ? " " + cat.strength : ""}  price ${cat.price}${cat.requiresPrescription ? "  [Rx]" : ""}`);
+      console.log(`  + composition: ${cat.name}${cat.strength ? " " + cat.strength : ""}${cat.requiresPrescription ? "  [Rx]" : ""}   (${group.length} pharmacy product${group.length === 1 ? "" : "s"})`);
       if (APPLY) await catalogMedicinesContainer.items.upsert(cat);
     }
     for (const p of group) {
       linkedCount++;
+      // The product's own name becomes its brand when it differs from the composition.
+      const brand = medicineKey(stripStrength(String(p.name)), null) !== medicineKey(cat.name, null) ? stripStrength(String(p.name)) : null;
       if (APPLY) {
         await pharmacyProductsContainer.items.upsert({
           ...p,
           catalogId: cat.id,
-          price: cat.price, // price is centralised from now on
+          genericName: cat.name,
+          brandName: p.brandName ?? brand,
           requiresPrescription: cat.requiresPrescription,
+          // price stays the pharmacy's own
         });
       }
     }
