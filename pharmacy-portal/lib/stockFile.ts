@@ -5,6 +5,31 @@ export interface StockRow {
   name: string;
   strength?: string | null;
   form?: string | null;
+  /** The pharmacy's own price, when the file has a price column. */
+  price?: number | null;
+}
+
+const STRENGTH_RE = /\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu|%)/gi;
+
+// What a pharmacy's file calls a medicine is the brand it sells it under —
+// unless that is just the composition name itself, in which case there is no
+// separate brand. "Panadol 500mg" for composition "Paracetamol" -> "Panadol".
+export function brandFromRowName(rowName: string, compositionName: string): string {
+  const clean = (t: string) => t.replace(STRENGTH_RE, " ").replace(/\s+/g, " ").trim();
+  const brand = clean(rowName);
+  return brand.toLowerCase() === clean(compositionName).toLowerCase() ? "" : brand;
+}
+
+// "AED 12.50", "12,50", "1,200" -> number; anything else -> null.
+export function parsePriceCell(v: unknown): number | null {
+  if (typeof v === "number") return Number.isFinite(v) && v >= 0 ? v : null;
+  if (typeof v !== "string") return null;
+  const t = v.replace(/[^0-9.,]/g, "");
+  if (!t) return null;
+  // A lone comma followed by 1-2 digits is a decimal comma; otherwise commas group thousands.
+  const normalised = /^\d+,\d{1,2}$/.test(t) ? t.replace(",", ".") : t.replace(/,/g, "");
+  const n = Number(normalised);
+  return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
 export type FileKind = "spreadsheet" | "document" | "unsupported";
@@ -45,6 +70,7 @@ export function parseCsv(text: string): string[][] {
 const NAME_HEADERS = ["name", "medicine", "medicinename", "drug", "drugname", "item", "itemname", "product", "productname", "description"];
 const STRENGTH_HEADERS = ["strength", "dose", "dosage", "power"];
 const FORM_HEADERS = ["form", "dosageform", "type", "presentation"];
+const PRICE_HEADERS = ["price", "sellingprice", "unitprice", "rate", "mrp", "priceaed", "retailprice"];
 
 // Turns a grid of cells (first row = headers) into medicine rows. Columns are
 // found by header name; if no header looks like a name column, the first column
@@ -61,6 +87,7 @@ export function gridToStockRows(grid: unknown[][]): StockRow[] {
   let nameCol = find(NAME_HEADERS);
   const strengthCol = find(STRENGTH_HEADERS);
   const formCol = find(FORM_HEADERS);
+  const priceCol = find(PRICE_HEADERS);
 
   let body = cells.slice(1);
   if (nameCol < 0) {
@@ -76,10 +103,11 @@ export function gridToStockRows(grid: unknown[][]): StockRow[] {
     if (name.length < 2) continue;
     const strength = strengthCol >= 0 ? r[strengthCol] || null : null;
     const form = formCol >= 0 ? r[formCol] || null : null;
+    const price = priceCol >= 0 ? parsePriceCell(r[priceCol]) : null;
     const key = `${name.toLowerCase()}|${(strength ?? "").toLowerCase().replace(/\s+/g, "")}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    rows.push({ name, strength, form });
+    rows.push({ name, strength, form, price });
   }
   return rows;
 }

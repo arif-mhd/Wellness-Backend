@@ -4,23 +4,28 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAccountRole } from "@/hooks/useAccountRole";
 import { useCountryConfig } from "@/components/CountryConfigContext";
-import { formatCurrency } from "@/lib/currency";
 import { apiFetch } from "@/lib/apiFetch";
-import { fileKind, readSpreadsheet, StockRow } from "@/lib/stockFile";
+import { fileKind, readSpreadsheet, StockRow, brandFromRowName } from "@/lib/stockFile";
 
+// The catalogue lists COMPOSITIONS (no brands). For each one the pharmacy ticks,
+// it says which brand it sells and at what price.
 interface CatalogItem {
   id: string; name: string; strength: string | null; form: string | null; category: string;
-  requiresPrescription: boolean; price: number; selected: boolean;
+  requiresPrescription: boolean; selected: boolean;
+  brandName: string | null; manufacturer: string | null; price: number | null;
 }
+interface Entry { brandName: string; price: string }
 interface MedicineRequest {
-  id: string; name: string; strength: string | null; status: "pending" | "approved" | "merged" | "rejected";
-  adminNote: string | null; createdAt: string;
+  id: string; name: string; strength: string | null; price: number | null;
+  status: "pending" | "approved" | "merged" | "rejected"; adminNote: string | null; createdAt: string;
 }
+interface Unmatched extends StockRow { priceText: string }
 type Match = "exact" | "fuzzy";
 
 const label = (r: { name: string; strength: string | null }) => `${r.name}${r.strength ? " " + r.strength : ""}`;
 const btnPrimary = "px-5 py-2.5 bg-gradient-to-r from-[#8AA0FF] to-[#5476FC] text-white rounded-xl font-medium text-[13px] shadow-[0_4px_10px_rgba(84,118,252,0.25)] disabled:opacity-60";
 const card = "bg-white rounded-xl p-6 border border-[#EBEEF5] shadow-sm";
+const cellInput = "w-full px-2.5 py-1.5 rounded-md border border-[#E2E8F0] text-[12px] text-[#383F45] focus:outline-none focus:ring-2 focus:ring-blue-100";
 
 const REQUEST_STYLE: Record<MedicineRequest["status"], string> = {
   pending: "bg-amber-50 text-amber-700 border-amber-100",
@@ -29,8 +34,10 @@ const REQUEST_STYLE: Record<MedicineRequest["status"], string> = {
   rejected: "bg-red-50 text-red-700 border-red-100",
 };
 const REQUEST_TEXT: Record<MedicineRequest["status"], string> = {
-  pending: "Waiting for review", approved: "Added to catalogue", merged: "Matched to an existing medicine", rejected: "Rejected",
+  pending: "Waiting for review", approved: "Added to catalogue", merged: "Matched to an existing composition", rejected: "Rejected",
 };
+
+const validPrice = (t: string) => t.trim() !== "" && Number.isFinite(Number(t)) && Number(t) >= 0;
 
 export default function StockPage() {
   const router = useRouter();
@@ -38,18 +45,19 @@ export default function StockPage() {
   const { currency } = useCountryConfig();
 
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [saved, setSaved] = useState<Set<string>>(new Set());
+  // Brand + price the pharmacy has entered for each ticked composition.
+  const [entries, setEntries] = useState<Map<string, Entry>>(new Map());
+  const [savedSnapshot, setSavedSnapshot] = useState("[]");
   const [matchInfo, setMatchInfo] = useState<Map<string, Match>>(new Map());
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
 
   const [search, setSearch] = useState("");
-  const [view, setView] = useState<"all" | "ticked" | "unticked" | "review">("all");
+  const [view, setView] = useState<"all" | "ticked" | "unticked" | "review" | "noprice">("all");
 
   const [uploading, setUploading] = useState(false);
   const [uploadMsg, setUploadMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
-  const [unmatched, setUnmatched] = useState<StockRow[]>([]);
+  const [unmatched, setUnmatched] = useState<Unmatched[]>([]);
   const [toRequest, setToRequest] = useState<Set<number>>(new Set());
   const [requesting, setRequesting] = useState(false);
   const [requests, setRequests] = useState<MedicineRequest[]>([]);
@@ -60,6 +68,9 @@ export default function StockPage() {
 
   useEffect(() => { if (role === "lab") router.replace("/dashboard/inventory"); }, [role, router]);
 
+  const snapshotOf = (map: Map<string, Entry>) =>
+    JSON.stringify([...map.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([id, e]) => [id, e.brandName.trim(), e.price.trim()]));
+
   const load = useCallback(async () => {
     setLoadError("");
     try {
@@ -67,9 +78,10 @@ export default function StockPage() {
       if (!cRes.ok) throw new Error(`Couldn't load the medicine list (${cRes.status}).`);
       const items: CatalogItem[] = (await cRes.json()).medicines ?? [];
       setCatalog(items);
-      const ticked = new Set(items.filter((m) => m.selected).map((m) => m.id));
-      setSelected(ticked);
-      setSaved(new Set(ticked));
+      const map = new Map<string, Entry>();
+      items.filter((m) => m.selected).forEach((m) => map.set(m.id, { brandName: m.brandName ?? "", price: m.price !== null ? String(m.price) : "" }));
+      setEntries(map);
+      setSavedSnapshot(snapshotOf(map));
       if (rRes.ok) setRequests((await rRes.json()).requests ?? []);
     } catch (e: any) {
       setLoadError(e.message ?? "Couldn't load.");
@@ -79,9 +91,10 @@ export default function StockPage() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const dirty = useMemo(() => selected.size !== saved.size || [...selected].some((id) => !saved.has(id)), [selected, saved]);
+  const dirty = useMemo(() => snapshotOf(entries) !== savedSnapshot, [entries, savedSnapshot]);
+  const missingPrice = useMemo(() => [...entries.entries()].filter(([, e]) => !validPrice(e.price)).map(([id]) => id), [entries]);
 
-  // Warn before leaving with ticks that aren't saved yet.
+  // Warn before leaving with changes that aren't saved yet.
   useEffect(() => {
     if (!dirty) return;
     const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
@@ -92,24 +105,33 @@ export default function StockPage() {
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
     return catalog.filter((m) => {
-      if (view === "ticked" && !selected.has(m.id)) return false;
-      if (view === "unticked" && selected.has(m.id)) return false;
+      const ticked = entries.has(m.id);
+      if (view === "ticked" && !ticked) return false;
+      if (view === "unticked" && ticked) return false;
       if (view === "review" && matchInfo.get(m.id) !== "fuzzy") return false;
-      return !q || `${m.name} ${m.strength ?? ""} ${m.category}`.toLowerCase().includes(q);
+      if (view === "noprice" && !(ticked && missingPrice.includes(m.id))) return false;
+      return !q || `${m.name} ${m.strength ?? ""} ${m.form ?? ""} ${m.category} ${entries.get(m.id)?.brandName ?? ""}`.toLowerCase().includes(q);
     });
-  }, [catalog, search, view, selected, matchInfo]);
+  }, [catalog, search, view, entries, matchInfo, missingPrice]);
 
   function toggle(id: string) {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
+    setEntries((prev) => {
+      const next = new Map(prev);
+      if (next.has(id)) next.delete(id); else next.set(id, { brandName: "", price: "" });
+      return next;
+    });
+  }
+  function setEntry(id: string, patch: Partial<Entry>) {
+    setEntries((prev) => {
+      const next = new Map(prev);
+      next.set(id, { ...(prev.get(id) ?? { brandName: "", price: "" }), ...patch });
       return next;
     });
   }
   function setShown(on: boolean) {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      shown.forEach((m) => (on ? next.add(m.id) : next.delete(m.id)));
+    setEntries((prev) => {
+      const next = new Map(prev);
+      shown.forEach((m) => { if (on) { if (!next.has(m.id)) next.set(m.id, { brandName: "", price: "" }); } else next.delete(m.id); });
       return next;
     });
   }
@@ -147,26 +169,36 @@ export default function StockPage() {
       if (!res.ok) throw new Error(data.error ?? `Couldn't match your medicines (${res.status}).`);
 
       const info = new Map<string, Match>(matchInfo);
-      const add: string[] = [];
-      for (const m of data.matched as { match: Match; catalogId: string }[]) {
+      const nextEntries = new Map(entries);
+      const byId = new Map(catalog.map((c) => [c.id, c]));
+      for (const m of data.matched as { match: Match; catalogId: string; row: StockRow }[]) {
         // An exact match elsewhere in the file outranks a fuzzy one.
         if (info.get(m.catalogId) !== "exact") info.set(m.catalogId, m.match);
-        add.push(m.catalogId);
+        const comp = byId.get(m.catalogId);
+        const existing = nextEntries.get(m.catalogId);
+        // What the file calls it is this pharmacy's brand (unless it is just the composition name).
+        const brand = comp ? brandFromRowName(m.row.name, comp.name) : "";
+        nextEntries.set(m.catalogId, {
+          brandName: existing?.brandName || brand,
+          price: existing?.price || (typeof m.row.price === "number" ? String(m.row.price) : ""),
+        });
       }
       setMatchInfo(info);
-      setSelected((prev) => new Set([...prev, ...add]));
-      const missing = (data.unmatched ?? []) as StockRow[];
+      setEntries(nextEntries);
+      const missing = ((data.unmatched ?? []) as StockRow[]).map((r) => ({ ...r, priceText: typeof r.price === "number" ? String(r.price) : "" }));
       setUnmatched(missing);
       setToRequest(new Set(missing.map((_, i) => i)));
       const fuzzy = (data.matched as { match: Match }[]).filter((m) => m.match === "fuzzy").length;
+      const noPrice = [...nextEntries.values()].filter((e) => !validPrice(e.price)).length;
       setUploadMsg({
         type: "ok",
         text:
           `Read ${rows.length} medicines: ${data.matched.length} found in the catalogue and ticked` +
           (fuzzy ? ` (${fuzzy} to double-check)` : "") +
-          `, ${missing.length} not in the catalogue. Review the list below, then save.`,
+          `, ${missing.length} not in the catalogue.` +
+          (noPrice ? ` Enter your price for the ${noPrice} ticked medicine${noPrice === 1 ? "" : "s"} that ${noPrice === 1 ? "has" : "have"} none, then save.` : " Review the list below, then save."),
       });
-      setView(fuzzy ? "review" : "all");
+      setView(noPrice ? "noprice" : fuzzy ? "review" : "all");
     } catch (e: any) {
       setUploadMsg({ type: "error", text: e.message ?? "Couldn't read that file." });
     } finally {
@@ -175,52 +207,62 @@ export default function StockPage() {
     }
   }
 
+  const requestable = unmatched.filter((_, i) => toRequest.has(i));
+  const requestMissingPrice = requestable.filter((r) => !validPrice(r.priceText)).length;
+
   async function requestMissing() {
-    const items = unmatched.filter((_, i) => toRequest.has(i));
-    if (!items.length) return;
+    if (!requestable.length) return;
+    if (requestMissingPrice) {
+      setUploadMsg({ type: "error", text: "Enter your price for each medicine you want to request." });
+      return;
+    }
     setRequesting(true);
     try {
       const res = await apiFetch("/api/pharmacy/inventory/requests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items }),
+        body: JSON.stringify({ items: requestable.map((r) => ({ name: r.name, strength: r.strength, form: r.form, price: Number(r.priceText) })) }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Couldn't send the requests.");
       setUploadMsg({
         type: "ok",
         text: `Sent ${data.created} request${data.created === 1 ? "" : "s"} to the admin` +
-          (data.alreadyRequested ? `, ${data.alreadyRequested} already requested` : "") + ".",
+          (data.alreadyRequested ? `, ${data.alreadyRequested} already requested` : "") +
+          (data.alreadyInCatalogue?.length ? `, ${data.alreadyInCatalogue.length} already in the catalogue (tick them in the list)` : "") + ".",
       });
       setUnmatched([]);
       setToRequest(new Set());
-      await load2();
+      const rRes = await apiFetch("/api/pharmacy/inventory/requests");
+      if (rRes.ok) setRequests((await rRes.json()).requests ?? []);
     } catch (e: any) {
       setUploadMsg({ type: "error", text: e.message });
     } finally {
       setRequesting(false);
     }
   }
-  // Refresh just the requests list (leaves unsaved ticks alone).
-  async function load2() {
-    const rRes = await apiFetch("/api/pharmacy/inventory/requests");
-    if (rRes.ok) setRequests((await rRes.json()).requests ?? []);
-  }
 
   async function save() {
+    if (missingPrice.length) {
+      setSaveMsg({ type: "error", text: `Enter your price for ${missingPrice.length} ticked medicine${missingPrice.length === 1 ? "" : "s"} before saving.` });
+      setView("noprice");
+      return;
+    }
     setSaving(true);
     setSaveMsg(null);
     try {
       const res = await apiFetch("/api/pharmacy/inventory/selection", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ catalogIds: [...selected] }),
+        body: JSON.stringify({
+          items: [...entries.entries()].map(([catalogId, e]) => ({ catalogId, brandName: e.brandName.trim() || null, price: Number(e.price) })),
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Couldn't save.");
-      setSaved(new Set(selected));
+      setSavedSnapshot(snapshotOf(entries));
       setMatchInfo(new Map());
-      setSaveMsg({ type: "ok", text: `Saved. You stock ${selected.size} medicines (${data.added} added, ${data.removed} removed).` });
+      setSaveMsg({ type: "ok", text: `Saved. You stock ${entries.size} medicines (${data.added} added, ${data.removed} removed).` });
     } catch (e: any) {
       setSaveMsg({ type: "error", text: e.message });
     } finally {
@@ -233,11 +275,12 @@ export default function StockPage() {
   return (
     <div className="w-full pb-24">
       <div className="flex flex-col gap-1 mb-6 mt-2">
-        <span className="text-[#707070] text-sm">{selected.size} of {catalog.length} catalogue medicines ticked</span>
+        <span className="text-[#707070] text-sm">{entries.size} of {catalog.length} compositions ticked</span>
         <h1 className="text-[#383F45] font-normal text-[32px] leading-none tracking-[-0.64px]">My Stock</h1>
         <p className="text-[13px] text-[#676E76] mt-2 max-w-2xl">
-          Tick the medicines your pharmacy stocks. Prices are set centrally, so you only choose what you carry. Upload a
-          stock list and we’ll tick the matching medicines for you.
+          The list is by composition (what is in the medicine). Tick the ones you stock, then enter the brand you
+          sell it under and your own price. Upload a stock list and we’ll tick the matching medicines and fill in
+          brands and prices from your file.
         </p>
       </div>
 
@@ -246,7 +289,9 @@ export default function StockPage() {
       {/* Upload */}
       <div className={`${card} mb-6`}>
         <h2 className="text-[16px] font-medium text-[#383F45]">Upload your stock list</h2>
-        <p className="text-[12px] text-[#676E76] mt-1 mb-4">Excel (.xlsx), CSV, PDF or a photo. Include the medicine name, and strength if you have it.</p>
+        <p className="text-[12px] text-[#676E76] mt-1 mb-4">
+          Excel (.xlsx), CSV, PDF or a photo. Include the medicine name (brand is fine), strength and your price if you have them.
+        </p>
         <input ref={fileRef} type="file" accept=".xlsx,.csv,.pdf,image/png,image/jpeg,image/webp" className="hidden"
           onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
         <button onClick={() => fileRef.current?.click()} disabled={uploading || loading} className={btnPrimary}>
@@ -260,15 +305,23 @@ export default function StockPage() {
           <div className="mt-6 border-t border-[#EBEEF5] pt-5">
             <h3 className="text-[14px] font-medium text-[#383F45]">Not in our catalogue ({unmatched.length})</h3>
             <p className="text-[12px] text-[#676E76] mt-1 mb-3">
-              Request these and the admin will review and add them with a price. Untick any that aren’t real medicines.
+              Request these and the admin will review and add the composition. Your brand and price carry over. Untick any that aren’t real medicines.
             </p>
-            <div className="max-h-56 overflow-y-auto border border-[#EBEEF5] rounded-lg divide-y divide-[#F2F4F8]">
+            <div className="max-h-64 overflow-y-auto border border-[#EBEEF5] rounded-lg divide-y divide-[#F2F4F8]">
               {unmatched.map((r, i) => (
-                <label key={i} className="flex items-center gap-3 px-4 py-2.5 text-[13px] text-[#383F45] cursor-pointer">
+                <div key={i} className="flex items-center gap-3 px-4 py-2.5 text-[13px] text-[#383F45]">
                   <input type="checkbox" checked={toRequest.has(i)}
                     onChange={() => setToRequest((p) => { const n = new Set(p); n.has(i) ? n.delete(i) : n.add(i); return n; })} />
-                  {label({ name: r.name, strength: r.strength ?? null })}{r.form ? <span className="text-[#9AA3AE]"> · {r.form}</span> : null}
-                </label>
+                  <span className="flex-1">
+                    {label({ name: r.name, strength: r.strength ?? null })}{r.form ? <span className="text-[#9AA3AE]"> · {r.form}</span> : null}
+                  </span>
+                  <label className="flex items-center gap-1.5 text-[12px] text-[#676E76]">
+                    {currency.symbol}
+                    <input type="text" inputMode="decimal" placeholder="Price" value={r.priceText}
+                      onChange={(e) => setUnmatched((prev) => prev.map((x, j) => (j === i ? { ...x, priceText: e.target.value } : x)))}
+                      className={`${cellInput} w-24 ${toRequest.has(i) && !validPrice(r.priceText) ? "border-red-300" : ""}`} />
+                  </label>
+                </div>
               ))}
             </div>
             <button onClick={requestMissing} disabled={requesting || toRequest.size === 0} className={`${btnPrimary} mt-4`}>
@@ -281,13 +334,14 @@ export default function StockPage() {
       {/* Checklist */}
       <div className={card}>
         <div className="flex flex-wrap items-center gap-3 mb-4">
-          <input type="text" placeholder="Search medicines…" value={search} onChange={(e) => setSearch(e.target.value)}
+          <input type="text" placeholder="Search compositions or brands…" value={search} onChange={(e) => setSearch(e.target.value)}
             className="flex-1 min-w-[220px] px-4 py-2.5 rounded-lg border border-[#EBEEF5] text-[13px] focus:outline-none focus:ring-2 focus:ring-blue-100" />
           <select value={view} onChange={(e) => setView(e.target.value as any)}
             className="px-3 py-2.5 rounded-lg border border-[#EBEEF5] text-[13px] bg-white">
-            <option value="all">All medicines</option>
+            <option value="all">All compositions</option>
             <option value="ticked">Ticked</option>
             <option value="unticked">Not ticked</option>
+            <option value="noprice">Missing a price ({missingPrice.length})</option>
             <option value="review">To double-check ({reviewCount})</option>
           </select>
           <button onClick={() => setShown(true)} className="text-[12px] text-[#5476FC] hover:underline">Tick all shown</button>
@@ -297,7 +351,7 @@ export default function StockPage() {
         {loading ? (
           <div className="flex justify-center py-16"><div className="w-8 h-8 border-2 border-[#6A8BFF] border-t-transparent rounded-full animate-spin" /></div>
         ) : catalog.length === 0 ? (
-          <p className="text-center text-[13px] text-slate-400 py-12">The medicine catalogue is empty. The admin needs to add medicines first.</p>
+          <p className="text-center text-[13px] text-slate-400 py-12">The medicine catalogue is empty. The admin needs to add compositions first.</p>
         ) : shown.length === 0 ? (
           <p className="text-center text-[13px] text-slate-400 py-12">No medicines match.</p>
         ) : (
@@ -306,27 +360,40 @@ export default function StockPage() {
               <thead>
                 <tr className="border-b border-[#EBEEF5] text-[12px] font-medium text-[#676E76]">
                   <th className="pb-3 w-10" />
-                  <th className="pb-3">Medicine</th>
+                  <th className="pb-3">Composition</th>
                   <th className="pb-3">Form</th>
-                  <th className="pb-3">Prescription</th>
-                  <th className="pb-3 text-right">Price</th>
+                  <th className="pb-3 w-52">Your brand</th>
+                  <th className="pb-3 w-36 text-right">Your price ({currency.symbol})</th>
                 </tr>
               </thead>
               <tbody>
                 {shown.map((m) => {
+                  const entry = entries.get(m.id);
                   const info = matchInfo.get(m.id);
+                  const priceBad = !!entry && !validPrice(entry.price);
                   return (
-                    <tr key={m.id} onClick={() => toggle(m.id)}
-                      className={`border-b border-[#F7F8FA] cursor-pointer hover:bg-[#FAFBFF] ${info === "fuzzy" ? "bg-amber-50/40" : ""}`}>
-                      <td className="py-3"><input type="checkbox" checked={selected.has(m.id)} onChange={() => toggle(m.id)} onClick={(e) => e.stopPropagation()} /></td>
-                      <td className="py-3 text-[13px] text-[#383F45] font-medium">
+                    <tr key={m.id} className={`border-b border-[#F7F8FA] ${info === "fuzzy" ? "bg-amber-50/40" : ""}`}>
+                      <td className="py-2.5"><input type="checkbox" checked={!!entry} onChange={() => toggle(m.id)} /></td>
+                      <td className="py-2.5 text-[13px] text-[#383F45] font-medium cursor-pointer" onClick={() => toggle(m.id)}>
                         {label(m)}
+                        {m.requiresPrescription && <span className="ml-2 text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-100 rounded-full px-2 py-0.5">Rx</span>}
                         {info === "exact" && <span className="ml-2 text-[10px] font-medium text-green-700 bg-green-50 border border-green-100 rounded-full px-2 py-0.5">Matched from your file</span>}
                         {info === "fuzzy" && <span className="ml-2 text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-100 rounded-full px-2 py-0.5">Check this</span>}
                       </td>
-                      <td className="py-3 text-[12px] text-[#676E76]">{m.form ?? "—"}</td>
-                      <td className="py-3 text-[12px] text-[#676E76]">{m.requiresPrescription ? "Required" : "—"}</td>
-                      <td className="py-3 text-[12px] text-[#383F45] text-right">{formatCurrency(m.price, currency)}</td>
+                      <td className="py-2.5 text-[12px] text-[#676E76]">{m.form ?? "—"}</td>
+                      <td className="py-2.5 pr-3">
+                        {entry ? (
+                          <input type="text" placeholder="e.g. Panadol (optional)" value={entry.brandName}
+                            onChange={(e) => setEntry(m.id, { brandName: e.target.value })} className={cellInput} />
+                        ) : <span className="text-[12px] text-[#C0C6CF]">—</span>}
+                      </td>
+                      <td className="py-2.5">
+                        {entry ? (
+                          <input type="text" inputMode="decimal" placeholder="Price" value={entry.price}
+                            onChange={(e) => setEntry(m.id, { price: e.target.value })}
+                            className={`${cellInput} text-right ${priceBad ? "border-red-300" : ""}`} />
+                        ) : <span className="text-[12px] text-[#C0C6CF] block text-right">—</span>}
+                      </td>
                     </tr>
                   );
                 })}
@@ -344,7 +411,9 @@ export default function StockPage() {
             {requests.map((r) => (
               <div key={r.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="text-[13px] text-[#383F45] font-medium">{label(r)}</p>
+                  <p className="text-[13px] text-[#383F45] font-medium">
+                    {label(r)}{typeof r.price === "number" ? <span className="text-[#9AA3AE] font-normal"> · {currency.symbol} {r.price}</span> : null}
+                  </p>
                   {r.status === "rejected" && r.adminNote && <p className="text-[12px] text-red-500">{r.adminNote}</p>}
                 </div>
                 <span className={`text-[11px] font-medium border rounded-full px-2.5 py-0.5 ${REQUEST_STYLE[r.status]}`}>{REQUEST_TEXT[r.status]}</span>

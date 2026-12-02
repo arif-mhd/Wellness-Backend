@@ -4,12 +4,14 @@ Branch: `feature/central-medicine-catalogue` (backend repo `Wellness-Backend`, c
 
 ## The idea
 
-1. **Admin** keeps one central medicine list. Each medicine has one price, set by admin. Pharmacies never set prices.
-2. **Pharmacy onboarding:** the pharmacy uploads a stock file (PDF / Excel / CSV). Medicines that match the central list are pre-ticked on a checklist; the pharmacy reviews and saves. Medicines in the file that are *not* in the list become **requests** to the admin (approve with price / merge into an existing item / reject with reason).
-3. **Patient app:** the patient orders from the central list. The system picks the **nearest pharmacy that has it in stock**; if none is near, it widens the search (5 → 15 → 30 → 60 km); if none at all, the item is **out of stock**. The patient never sees pharmacy names (already done in the app on `feature/hide-pharmacy-name`).
+1. **Admin** keeps one central list of medicines **by composition only**: active ingredient(s) + strength + form (e.g. "Paracetamol 500mg Tablet"). **No brands and no prices** in the catalogue — brands and prices differ between pharmacies.
+2. **Pharmacy onboarding:** the pharmacy uploads a stock file (PDF / Excel / CSV). Rows that match a composition are pre-ticked (a brand in the file, e.g. "Panadol 500mg", is matched to its composition "Paracetamol 500mg" — same strength required). For every ticked composition the pharmacy enters **its own brand and its own price** (prefilled from the file when present). Rows that match nothing become **requests** to the admin; a request carries the pharmacy's name for it (usually a brand) and its price; the admin approves it by entering the composition, merges it into an existing composition, or rejects it with a reason.
+3. **Patient app:** the patient orders by composition. The system picks the **nearest pharmacy that has it in stock**; if none is near, it widens the search (5 → 15 → 30 → 60 km); if none at all, the item is **out of stock**. The price shown while browsing is that nearest pharmacy's price (an estimate for the cart); after checkout routes the cart, the fulfilling pharmacy's real brand and unit price replace it and totals follow. The patient never sees pharmacy names (already done in the app on `feature/hide-pharmacy-name`).
 4. **Everything is mocked for the demo**: patient location comes from preset areas, pharmacies are seeded with fixed coordinates. No real GPS or SMS.
 
-Prescription-only items follow the same routing; the existing flow (prescription upload + pharmacy review) is unchanged. Each medicine keeps its `requiresPrescription` flag.
+Prescription-only items follow the same routing; the existing flow (prescription upload + pharmacy review) is unchanged. Each composition keeps its `requiresPrescription` flag.
+
+> **Model change (2026-12-02):** an earlier version of this branch had one admin-set price per medicine and pharmacies only ticked. That was replaced by the composition-only catalogue above. Anything in older notes or commits that talks about "admin price" is out of date.
 
 ## Backend pieces
 
@@ -26,7 +28,7 @@ Prescription-only items follow the same routing; the existing flow (prescription
 | Migration of existing medicines (dry run by default) | `backend/src/scripts/migrateToCentralCatalogue.ts` |
 | Demo seed (dry run by default, `--reset` undoes) | `backend/src/scripts/seedCentralCatalogueDemo.ts` |
 | **Admin portal: Medicine Catalog** page (table, search/filters, add/edit, retire, CSV import + template) | `admin-portal/app/dashboard/medicine-catalog/page.tsx`, `csv.ts` |
-| **Admin portal: Medicine Requests** inbox (Pending/Added/Merged/Rejected tabs; add at a price, merge with suggested matches, reject with reason) | `admin-portal/app/dashboard/medicine-requests/page.tsx` |
+| **Admin portal: Medicine Requests** inbox (Pending/Added/Merged/Rejected tabs; add the composition, merge with suggested matches, reject with reason) | `admin-portal/app/dashboard/medicine-requests/page.tsx` |
 | Admin sidebar entries + red pending-count badge | `admin-portal/components/Sidebar.tsx` |
 
 New Cosmos containers: `catalogMedicines` (/id), `medicineRequests` (/pharmacyId). A pharmacy's ticked item is a normal `pharmacyProducts` row with a `catalogId` and id `{pharmacyId}_cat_{catalogId}`, so orders, prescription review and the pharmacy order screens keep working untouched. Pharmacy docs get `coordinates: {lat, lng}`.
@@ -39,25 +41,26 @@ All JSON. Roles in brackets.
 
 **Admin** `/api/admin/catalogue` [admin]
 - `GET /?includeRetired=true` → `{medicines}`
-- `POST /` body `{name, strength?, form?, category?, price, requiresPrescription?, genericName?, brandNames?, manufacturer?, description?, numberOfTablets?, imageUrl?, ...}` → 201; 409 if same name+strength exists
-- `PUT /:id` same fields; price change syncs to every pharmacy row → `{medicine, pharmaciesUpdated}`. `status: "retired"` marks it out of stock everywhere.
-- `POST /import` body `{medicines: [...]}` (max 2000; parse the CSV/Excel in the browser) → `{created, skipped, invalid:[{row,error}]}`
-- `GET /requests/list?status=pending|approved|merged|rejected` → `{requests}`
-- `POST /requests/:pharmacyId/:id/approve` body `{price (required), ...field overrides, adminNote?}` → creates the item and stocks it for the requesting pharmacy
-- `POST /requests/:pharmacyId/:id/merge` body `{catalogId}`
+- `POST /` body `{name (the composition), strength?, form?, category?, requiresPrescription?, description?, productSummary?, ...}` → 201; 409 if same composition+strength exists. No price, no brand.
+- `PUT /:id` same fields; composition details sync to every linked pharmacy row (never their brand or price) → `{medicine, pharmaciesUpdated}`. `status: "retired"` marks it out of stock everywhere.
+- `POST /import` body `{medicines: [...]}` (max 2000; parse the CSV in the browser) → `{created, skipped, invalid:[{row,error}]}`
+- `GET /requests/list?status=pending|approved|merged|rejected` → `{requests}` (each has the pharmacy's `name` for it, `price`, `pharmacyName`)
+- `POST /requests/:pharmacyId/:id/approve` body `{name (the composition — required, the request's own name is usually a brand), strength?, form?, category?, requiresPrescription?, adminNote?}` → creates the composition and stocks it for the requesting pharmacy under *its* brand and price. 400 if an older request has no price.
+- `POST /requests/:pharmacyId/:id/merge` body `{catalogId}` — stocks the pharmacy under that composition with its brand and price
 - `POST /requests/:pharmacyId/:id/reject` body `{reason}` (required)
 
 **Pharmacy** `/api/pharmacy/inventory` [pharmacy]
-- `GET /catalogue` → `{medicines:[{id,name,strength,form,category,requiresPrescription,price,selected}]}`
-- `PUT /selection` body `{catalogIds:[...]}` — the **complete** ticked set; unticked linked items are removed
-- `POST /match` body `{rows:[{name,strength?,form?}]}` (max 5000) → `{matched:[{row,match:"exact"|"fuzzy",catalogId}], unmatched:[row]}`. Saves nothing.
-- `POST /requests` body `{items:[{name,strength?,form?,category?,requiresPrescription?,note?}]}` → `{created, alreadyRequested, alreadyInCatalogue, invalid}`
+- `GET /catalogue` → `{medicines:[{id,name (composition),strength,form,category,requiresPrescription,selected,brandName,manufacturer,price}]}` (brand/price are this pharmacy's own, null if not ticked)
+- `PUT /selection` body `{items:[{catalogId, brandName?, price, manufacturer?}]}` — the **complete** ticked set; unticked linked items are removed. A new item needs a price: otherwise nothing is saved and it returns 400 `PRICE_REQUIRED` (or `INVALID_PRICE`) with `catalogIds`. An existing item may omit price/brand to keep them; an empty brand means "sold under the composition name".
+- `POST /read-stock-file` multipart `file` (PDF/photo) → `{rows:[{name,strength,form,price}]}` (Gemini; rate limited)
+- `POST /match` body `{rows:[{name,strength?,form?,price?}]}` (max 5000) → `{matched:[{row,match:"exact"|"fuzzy",catalogId}], unmatched:[row]}`. Brand names are resolved to compositions via `utils/medicineBrands.ts`; a combination brand or a strength not in the catalogue is never guessed. Saves nothing.
+- `POST /requests` body `{items:[{name, price, strength?, form?, category?, requiresPrescription?, note?}]}` → `{created, alreadyRequested, alreadyInCatalogue, invalid}` (`invalid` includes rows with no price)
 - `GET /requests` → this pharmacy's requests + outcomes
 
 **Patient** `/api/pharmacy`
 - `GET /demo-locations` → `{locations:[{id,label,lat,lng}]}` (marina, deira, jumeirah, sharjah)
-- `GET /central-catalogue?search=&category=&demoLocation=marina` (or `lat=&lng=`) → medicines in the existing app `Medicine` shape (no pharmacy fields), `in_stock` = someone in range has it
-- `POST /route-cart` [patient] body `{items:[{catalog_id,quantity}], demoLocation|location}` → `{packages:[{package,distanceKm,items}], outOfStock:[catalogId]}` (preview only)
+- `GET /central-catalogue?search=&category=&demoLocation=marina` (or `lat=&lng=`) → medicines (one per composition) in the existing app `Medicine` shape (no pharmacy fields), `in_stock` = someone in range has it, `price` = the price at the pharmacy that would fulfil it
+- `POST /route-cart` [patient] body `{items:[{catalog_id,quantity}], demoLocation|location}` → `{packages:[{package,distanceKm,items:[{catalog_id,quantity,name,unit_price}]}], outOfStock:[catalogId]}` (preview only; `name` = the fulfilling pharmacy's brand, `unit_price` = its price)
 - `POST /orders` [patient] — items may now be `{catalog_id, quantity}` plus `demoLocation` or `location:{lat,lng}`. Returns 400 `LOCATION_REQUIRED`, or 409 `OUT_OF_STOCK` with `outOfStock:[...]` (nothing is ordered). Otherwise the normal order, items split per pharmacy.
 
 ## Status: everything in the plan is built — it needs testing
@@ -65,16 +68,17 @@ All JSON. Roles in brackets.
 All three workstreams are implemented and typecheck, but **none of the UI has been clicked through in a browser or run on a device**, and the database layer has no automated tests. What is left is verification, hardening and a few decisions.
 
 ### What exists beyond the backend
-- **Admin portal** (`admin-portal/`): Medicine Catalog page (table, filters, add/edit/retire, CSV import + template), Medicine Requests inbox (approve at a price / merge with suggested matches / reject with reason), sidebar entries + pending badge.
+- **Admin portal** (`admin-portal/`): Medicine Catalog page — compositions only (table, filters, add/edit/retire, CSV import + template; no brand, no price), Medicine Requests inbox (shows the pharmacy's brand + price; approve by entering the composition / merge into an existing composition / reject with reason), sidebar entries + pending badge.
 - **Pharmacy portal** (`pharmacy-portal/`):
-  - `app/dashboard/stock/page.tsx` "My Stock": upload Excel/CSV (parsed in the browser by `lib/stockFile.ts`, library `read-excel-file`) or PDF/photo (server-side via `POST /api/pharmacy/inventory/read-stock-file`, Gemini), matched medicines are pre-ticked ("Matched from your file" / "Check this" for fuzzy matches), unmatched ones go to a "Not in our catalogue" list with a bulk **Request to add**, then **Save stock** (`PUT /selection`). Shows the pharmacy's requests and their outcome. Warns on unsaved changes.
+  - `app/dashboard/stock/page.tsx` "My Stock": upload Excel/CSV (parsed in the browser by `lib/stockFile.ts`, library `read-excel-file`) or PDF/photo (server-side via `POST /api/pharmacy/inventory/read-stock-file`, Gemini). Compositions found in the file are pre-ticked with the file's name as the pharmacy's **brand** and the file's price (if any); fuzzy matches are flagged "Check this". Each ticked row has editable **brand** and **price** inputs; saving is blocked until every ticked row has a price ("Missing a price" filter). Unmatched rows go to a "Not in our catalogue" list (each with a price box) with a bulk **Request to add**. Shows the pharmacy's requests and outcome. Warns on unsaved changes.
   - Sidebar "Add Product" is now "My Stock" for pharmacies (labs unchanged). Inventory/dashboard "Add Product" links point to My Stock for pharmacies.
   - `components/StockSetupBanner.tsx` on the dashboard: first-run prompt until the pharmacy has ticked something and set a location.
   - `components/LocationPicker.tsx` (preset areas from `GET /demo-locations` + manual lat/lng) in Settings and in registration; backend stores `coordinates` on the pharmacy (register, `PUT /me`, admin create).
   - A catalogue-linked product's edit page now says "managed by the admin" instead of offering price/name editing (backend refuses those edits anyway).
 - **Patient app** (`D:\wellness`, branch `feature/central-catalogue-nearest-pharmacy`, built on top of `feature/hide-pharmacy-name`, so it also contains the "no pharmacy name" change):
   - Medicine list/search/details read `GET /central-catalogue` (+ `/:id`); `utils/deliveryLocation.ts` + `context/DeliveryLocationContext.tsx` hold the delivery area (persisted); `components/medicine/DeliveryLocationPicker.tsx` is on the medicine home, search and checkout.
-  - Cards show **Out of stock** when nobody in range has it.
+  - Cards show **Out of stock** when nobody in range has it. The list shows compositions; the price is that of the nearest pharmacy that has it.
+  - Checkout shows the fulfilling pharmacy's brand next to the composition ("Panadol (Paracetamol 500mg)") and its price; the cart's prices are replaced by the routed ones (`CartContext.applyRoutedMedicines`), so order summary and payment totals match.
   - Checkout calls `POST /route-cart` and groups into Package 1, 2… (no pharmacy names); items nobody stocks are shown in a red box and the Proceed button becomes "Remove unavailable items".
   - Payment sends catalogue items as `{catalog_id}` plus `demoLocation`; a `409 OUT_OF_STOCK` sends the patient back to the cart. Items added from chat/consultation (not catalogue) keep their product id and travel as one extra package (backend accepts mixed carts).
   - i18n added in en/ar/es/fr (`deliveryLocation.*`, new `buymedcheckout.*` keys). Arabic/Spanish/French strings were written by Claude — have a native speaker glance at them.
@@ -87,13 +91,15 @@ All three workstreams are implemented and typecheck, but **none of the UI has be
 5. Patient app: run the demo script below.
 
 ### Known gaps / decisions for the team
-- **Tests:** `setPharmacySelection`, request create/approve/merge, `syncCatalogToProducts`, and the new routes have no automated tests (need a fake Cosmos; the pure logic — routing, matching, stock-row cleanup — is tested, 60 tests total).
+- **Tests:** `setPharmacySelection`, request create/approve/merge, `syncCatalogToProducts`, and the new routes have no automated tests (need a fake Cosmos; the pure logic — routing, brand/composition matching, stock-row cleanup, catalogue rules and selection validation — is tested, 73 backend tests total).
 - **Sample demo files** (`demo-stock.xlsx`, a PDF) are not made yet.
 - **Seeded pharmacies have no logins.** To demo the pharmacy portal you need a real pharmacy account; run `migrateToCentralCatalogue.ts --demo-locations` or set its location in Settings.
 - **Onboarding is a prompt, not a gate:** a newly approved pharmacy sees the dashboard banner, but nothing forces the upload. If a hard gate is wanted, redirect to `/dashboard/stock` until `selected` is non-empty.
 - **Doctor/consultation orders** (`POST /api/appointments/:id/order-medicines`, `utils/pharmacyOrders.ts`) and **chat suggestions** still use per-product ids and are not nearest-pharmacy routed. Suggested follow-up: resolve those to catalogue items and route them too.
 - **Pharmacy `POST /api/pharmacy/products`** (add your own product) still exists in the backend, though the portal no longer links to it for pharmacies; decide whether to remove it.
-- **Catalogue is global**, not per organisation (price shown in the default currency; pharmacy availability is still scoped to the org's pharmacies).
+- **Catalogue is global**, not per organisation (pharmacy availability is still scoped to the org's pharmacies).
+- **Price shown while browsing is an estimate**: it is the nearest pharmacy's price for one unit. When several items are consolidated into one package the fulfilling pharmacy can differ from each item's nearest one, so the final price is only certain after checkout routes the cart.
+- **Pack size / manufacturer / image** are not in the catalogue any more (brand-specific). The pharmacy product still has `manufacturer`; pack size and image are unset for catalogue-linked rows.
 - **Real GPS** is not implemented: the app sends a preset area id (`demoLocation`). The backend already accepts `location: {lat,lng}`; the app would need location permission + sending coordinates instead.
 - **Excel `.xls`** (old format) is not read; the portal asks for `.xlsx`/CSV. Admin catalogue import is CSV only.
 - The edit page for pharmacies' *legacy* (non-catalogue) products is unchanged.
@@ -106,7 +112,7 @@ npx ts-node src/scripts/seedCentralCatalogueDemo.ts            # dry run
 npx ts-node src/scripts/seedCentralCatalogueDemo.ts --apply
 npx ts-node src/scripts/seedCentralCatalogueDemo.ts --reset    # remove it
 ```
-Do this against a dev/demo database, not production. It makes ~54 medicines, 5 pharmacies (`demo-ph-*`, no logins) and the stock links.
+Do this against a dev/demo database, not production. It makes ~54 compositions, 5 pharmacies (`demo-ph-*`, no logins) and the stock links; each pharmacy sells its own brand of some compositions (e.g. Panadol / Adol / Calpol for Paracetamol 500mg) at its own price (±10% around a reference).
 
 To bring real existing medicines in instead: `migrateToCentralCatalogue.ts` (dry run first, then `--apply`; `--demo-locations` gives coordinate-less pharmacies a demo location).
 

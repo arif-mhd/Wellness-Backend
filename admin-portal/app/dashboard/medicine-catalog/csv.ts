@@ -2,9 +2,9 @@
 // fields (with commas, doubled quotes and line breaks) and a BOM.
 
 export const CSV_TEMPLATE =
-  "name,strength,form,category,price,requiresPrescription\r\n" +
-  "Paracetamol,500mg,Tablet,Over the counter,8,no\r\n" +
-  "Amoxicillin,500mg,Capsule,Prescription,32,yes\r\n";
+  "composition,strength,form,category,requiresPrescription\r\n" +
+  "Paracetamol,500mg,Tablet,Over the counter,no\r\n" +
+  "Amoxicillin,500mg,Capsule,Prescription,yes\r\n";
 
 export function parseCsv(text: string): string[][] {
   const src = text.replace(/^﻿/, "");
@@ -39,15 +39,14 @@ export function rowsToMedicines(rows: string[][]): { medicines: any[]; problems:
   const header = rows[0].map((h) => h.trim().toLowerCase().replace(/[\s_-]/g, ""));
   const col = (...names: string[]) => header.findIndex((h) => names.includes(h));
   const idx = {
-    name: col("name", "medicine", "medicinename"),
+    name: col("composition", "name", "medicine", "medicinename", "genericname", "generic"),
     strength: col("strength", "dose", "dosage"),
     form: col("form", "type"),
     category: col("category"),
-    price: col("price", "priceaed", "unitprice"),
     rx: col("requiresprescription", "prescription", "rx", "prescriptionrequired"),
   };
-  if (idx.name < 0 || idx.price < 0) {
-    return { medicines: [], problems: ['The file needs at least "name" and "price" columns.'] };
+  if (idx.name < 0) {
+    return { medicines: [], problems: ['The file needs a "composition" (or "name") column.'] };
   }
   const medicines: any[] = [];
   const problems: string[] = [];
@@ -60,9 +59,6 @@ export function rowsToMedicines(rows: string[][]): { medicines: any[]; problems:
       strength: get(idx.strength) || null,
       form: get(idx.form) || null,
       category: get(idx.category) || undefined,
-      // A non-numeric price must stay undefined: JSON turns NaN into null and
-      // the backend would read that as 0.
-      price: Number.isFinite(Number(get(idx.price))) && get(idx.price) !== "" ? Number(get(idx.price)) : undefined,
       requiresPrescription: YES.has(get(idx.rx).toLowerCase()),
     });
   });

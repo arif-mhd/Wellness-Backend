@@ -3,8 +3,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import { apiFetch } from "@/lib/apiFetch";
-import { useOrgCurrency } from "@/components/OrgCurrencyContext";
-import { formatCurrency } from "@/lib/currency";
 import { parseCsv, rowsToMedicines, CSV_TEMPLATE } from "./csv";
 
 interface CatalogMedicine {
@@ -13,27 +11,19 @@ interface CatalogMedicine {
   strength: string | null;
   form: string | null;
   category: string;
-  genericName: string | null;
-  manufacturer: string | null;
   description: string | null;
-  numberOfTablets: string | null;
-  price: number;
   requiresPrescription: boolean;
   status: "active" | "retired";
 }
 
 const EMPTY = {
-  name: "", strength: "", form: "", category: "", genericName: "", manufacturer: "",
-  description: "", numberOfTablets: "", price: "", requiresPrescription: false,
+  name: "", strength: "", form: "", category: "", description: "", requiresPrescription: false,
 };
 
 const inputCls = "w-full border border-slate-200 rounded-xl px-3 py-2.5 text-[13px] focus:outline-none focus:ring-2 focus:ring-blue-100";
 const primaryBtn = "bg-gradient-to-b from-[#8AA0FF] to-[#5476FC] text-white text-[13px] font-semibold px-6 py-3 rounded-xl whitespace-nowrap shadow-[0_4px_10px_rgba(84,118,252,0.2)] disabled:opacity-60";
 
 export default function MedicineCatalogPage() {
-  const { currencyForOrg } = useOrgCurrency();
-  const currency = currencyForOrg();
-
   const [medicines, setMedicines] = useState<CatalogMedicine[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -71,7 +61,7 @@ export default function MedicineCatalogPage() {
     return medicines.filter((m) => {
       if (rxFilter === "rx" && !m.requiresPrescription) return false;
       if (rxFilter === "otc" && m.requiresPrescription) return false;
-      return !q || `${m.name} ${m.strength ?? ""} ${m.category} ${m.genericName ?? ""}`.toLowerCase().includes(q);
+      return !q || `${m.name} ${m.strength ?? ""} ${m.form ?? ""} ${m.category}`.toLowerCase().includes(q);
     });
   }, [medicines, search, rxFilter]);
 
@@ -85,8 +75,7 @@ export default function MedicineCatalogPage() {
   function openEdit(m: CatalogMedicine) {
     setForm({
       name: m.name, strength: m.strength ?? "", form: m.form ?? "", category: m.category,
-      genericName: m.genericName ?? "", manufacturer: m.manufacturer ?? "", description: m.description ?? "",
-      numberOfTablets: m.numberOfTablets ?? "", price: String(m.price), requiresPrescription: m.requiresPrescription,
+      description: m.description ?? "", requiresPrescription: m.requiresPrescription,
     });
     setEditingId(m.id);
     setFormError("");
@@ -95,15 +84,13 @@ export default function MedicineCatalogPage() {
 
   async function save() {
     setFormError("");
-    if (!form.name.trim()) { setFormError("Name is required."); return; }
-    const price = Number(form.price);
-    if (form.price === "" || !Number.isFinite(price) || price < 0) { setFormError("Enter a valid price."); return; }
+    if (!form.name.trim()) { setFormError("Enter the composition."); return; }
     setSaving(true);
     try {
       const res = await apiFetch(editingId ? `/api/admin/catalogue/${editingId}` : "/api/admin/catalogue", {
         method: editingId ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, price }),
+        body: JSON.stringify(form),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { setFormError(data.error ?? "Couldn't save."); return; }
@@ -167,8 +154,9 @@ export default function MedicineCatalogPage() {
           <div>
             <h1 className="text-[28px] font-medium text-[#1e293b] tracking-tight">Medicine Catalog</h1>
             <p className="text-[13px] text-slate-500 mt-1 max-w-2xl">
-              The central list of medicines. You set the price; pharmacies only tick which ones they stock, and
-              patients are served by the nearest pharmacy that has the medicine.
+              The central list of medicines by composition (active ingredient, strength and form), with no brands.
+              Each pharmacy ticks the compositions it stocks and enters its own brand and price, and patients are
+              served by the nearest pharmacy that has the medicine.
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -197,7 +185,7 @@ export default function MedicineCatalogPage() {
           </div>
         )}
         <p className="text-[11px] text-slate-400 -mt-3">
-          CSV columns: name, strength, form, category, price, requiresPrescription (yes/no).{" "}
+          CSV columns: composition (or name), strength, form, category, requiresPrescription (yes/no).{" "}
           <button onClick={downloadTemplate} className="text-[#5476FC] hover:underline">Download template</button>. Excel
           files: save as CSV first.
         </p>
@@ -205,7 +193,7 @@ export default function MedicineCatalogPage() {
         <div className="flex items-center gap-3 flex-wrap">
           <input
             type="text"
-            placeholder="Search medicines..."
+            placeholder="Search compositions..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full max-w-sm pl-4 pr-4 py-2.5 rounded-full border border-slate-100 bg-white text-[13px] focus:outline-none focus:ring-2 focus:ring-blue-100 shadow-sm"
@@ -235,18 +223,17 @@ export default function MedicineCatalogPage() {
             </div>
           ) : filtered.length === 0 ? (
             <p className="text-center text-[13px] text-slate-400 py-12">
-              {medicines.length ? "No medicines match." : "No medicines yet. Add one or import a CSV."}
+              {medicines.length ? "No medicines match." : "No compositions yet. Add one or import a CSV."}
             </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-100 text-[12px] font-semibold text-slate-800">
-                    <th className="pb-4 pl-2">Medicine</th>
+                    <th className="pb-4 pl-2">Composition</th>
                     <th className="pb-4 text-center">Form</th>
                     <th className="pb-4 text-center">Category</th>
                     <th className="pb-4 text-center">Prescription</th>
-                    <th className="pb-4 text-center">Price</th>
                     <th className="pb-4 text-center">Status</th>
                     <th className="pb-4" />
                   </tr>
@@ -260,7 +247,6 @@ export default function MedicineCatalogPage() {
                       <td className="py-4 text-[12px] text-slate-500 text-center">{m.form ?? "—"}</td>
                       <td className="py-4 text-[12px] text-slate-500 text-center">{m.category}</td>
                       <td className="py-4 text-[12px] text-center">{m.requiresPrescription ? "Required" : "No"}</td>
-                      <td className="py-4 text-[12px] text-slate-800 text-center">{formatCurrency(m.price, currency)}</td>
                       <td className={`py-4 text-[12px] font-medium text-center ${m.status === "active" ? "text-[#1FAF65]" : "text-slate-400"}`}>
                         {m.status === "active" ? "Active" : "Retired"}
                       </td>
@@ -284,10 +270,11 @@ export default function MedicineCatalogPage() {
         {showForm && (
           <div className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center p-4" onClick={() => setShowForm(false)}>
             <div className="bg-white rounded-[2rem] w-full max-w-xl p-7 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-              <h2 className="text-[18px] font-medium text-[#1e293b] mb-5">{editingId ? "Edit medicine" : "Add medicine"}</h2>
+              <h2 className="text-[18px] font-medium text-[#1e293b] mb-5">{editingId ? "Edit composition" : "Add composition"}</h2>
               <div className="grid grid-cols-2 gap-4">
-                <label className="col-span-2 text-[12px] text-slate-600">Name *
-                  <input className={inputCls} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+                <label className="col-span-2 text-[12px] text-slate-600">Composition (generic name) *
+                  <input className={inputCls} placeholder="Paracetamol, or Amoxicillin + Clavulanate" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+                  <span className="block text-[11px] text-slate-400 mt-1">Use the active ingredient, not a brand. Pharmacies add their own brand and price.</span>
                 </label>
                 <label className="text-[12px] text-slate-600">Strength
                   <input className={inputCls} placeholder="500mg" value={form.strength} onChange={(e) => setForm({ ...form, strength: e.target.value })} />
@@ -298,18 +285,6 @@ export default function MedicineCatalogPage() {
                 <label className="text-[12px] text-slate-600">Category
                   <input className={inputCls} placeholder="Prescription / Over the counter" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
                 </label>
-                <label className="text-[12px] text-slate-600">Price ({currency.code}) *
-                  <input className={inputCls} type="number" min="0" step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
-                </label>
-                <label className="text-[12px] text-slate-600">Generic name
-                  <input className={inputCls} value={form.genericName} onChange={(e) => setForm({ ...form, genericName: e.target.value })} />
-                </label>
-                <label className="text-[12px] text-slate-600">Manufacturer
-                  <input className={inputCls} value={form.manufacturer} onChange={(e) => setForm({ ...form, manufacturer: e.target.value })} />
-                </label>
-                <label className="text-[12px] text-slate-600">Pack size
-                  <input className={inputCls} placeholder="15 Tablets" value={form.numberOfTablets} onChange={(e) => setForm({ ...form, numberOfTablets: e.target.value })} />
-                </label>
                 <label className="flex items-center gap-2 text-[13px] text-slate-700 self-end pb-2">
                   <input type="checkbox" checked={form.requiresPrescription} onChange={(e) => setForm({ ...form, requiresPrescription: e.target.checked })} />
                   Prescription required
@@ -319,7 +294,7 @@ export default function MedicineCatalogPage() {
                 </label>
               </div>
               {editingId && (
-                <p className="text-[11px] text-slate-400 mt-3">Saving updates the price and details at every pharmacy that stocks this medicine.</p>
+                <p className="text-[11px] text-slate-400 mt-3">Saving updates the composition details at every pharmacy that stocks it. Their own brand and price are not changed.</p>
               )}
               {formError && <p className="text-[13px] text-red-500 mt-3">{formError}</p>}
               <div className="flex justify-end gap-3 mt-6">

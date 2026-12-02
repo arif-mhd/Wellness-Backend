@@ -15,13 +15,15 @@ interface MedicineRequest {
   category: string | null;
   requiresPrescription: boolean;
   note: string | null;
+  /** The pharmacy's own price for it. Carried over when the request is approved or merged. */
+  price: number | null;
   status: "pending" | "approved" | "merged" | "rejected";
   resolvedCatalogId: string | null;
   adminNote: string | null;
   createdAt: string;
 }
 
-interface CatalogOption { id: string; name: string; strength: string | null; price: number }
+interface CatalogOption { id: string; name: string; strength: string | null }
 
 type Tab = "pending" | "approved" | "merged" | "rejected";
 type Action = { id: string; kind: "approve" | "merge" | "reject" } | null;
@@ -48,7 +50,9 @@ export default function MedicineRequestsPage() {
   const [error, setError] = useState("");
 
   const [action, setAction] = useState<Action>(null);
-  const [price, setPrice] = useState("");
+  const [composition, setComposition] = useState("");
+  const [strength, setStrength] = useState("");
+  const [form, setForm] = useState("");
   const [rx, setRx] = useState(false);
   const [mergeId, setMergeId] = useState("");
   const [reason, setReason] = useState("");
@@ -76,7 +80,11 @@ export default function MedicineRequestsPage() {
 
   function open(req: MedicineRequest, kind: "approve" | "merge" | "reject") {
     setAction({ id: req.id, kind });
-    setPrice("");
+    // The request carries the name the pharmacy sells it as (usually a brand); the
+    // admin enters the composition it stands for.
+    setComposition("");
+    setStrength(req.strength ?? "");
+    setForm(req.form ?? "");
     setRx(req.requiresPrescription);
     setMergeId(suggestions(req, catalog)[0]?.id ?? "");
     setReason("");
@@ -88,9 +96,8 @@ export default function MedicineRequestsPage() {
     setActionError("");
     let body: any;
     if (action.kind === "approve") {
-      const p = Number(price);
-      if (price === "" || !Number.isFinite(p) || p < 0) { setActionError("Enter the price for this medicine."); return; }
-      body = { price: p, requiresPrescription: rx };
+      if (!composition.trim()) { setActionError("Enter the composition (the generic name, not the brand)."); return; }
+      body = { name: composition.trim(), strength: strength.trim() || null, form: form.trim() || null, requiresPrescription: rx };
     } else if (action.kind === "merge") {
       if (!mergeId) { setActionError("Pick the catalogue medicine this is the same as."); return; }
       body = { catalogId: mergeId };
@@ -127,8 +134,9 @@ export default function MedicineRequestsPage() {
         <div>
           <h1 className="text-[28px] font-medium text-[#1e293b] tracking-tight">Medicine Requests</h1>
           <p className="text-[13px] text-slate-500 mt-1 max-w-2xl">
-            Medicines a pharmacy stocks that are not in the central catalog. Add one at your price, merge it into a
-            medicine you already list (a different spelling), or reject it.
+            Medicines a pharmacy stocks that are not in the central catalog. Add the composition it contains, merge it
+            into a composition you already list (for example a brand of it), or reject it. The pharmacy keeps its own
+            brand and price.
           </p>
         </div>
 
@@ -171,14 +179,17 @@ export default function MedicineRequestsPage() {
                         Requested by {r.pharmacyName ?? "a pharmacy"} · {new Date(r.createdAt).toLocaleDateString()}
                         {r.form ? ` · ${r.form}` : ""}{r.category ? ` · ${r.category}` : ""}
                       </p>
+                      <p className="text-[12px] text-slate-500 mt-0.5">
+                        Sold by the pharmacy as “{r.name}”{r.price !== null && r.price !== undefined ? ` at ${r.price} ${currency.code}` : " (no price given — ask them to resend)"}
+                      </p>
                       {r.note && <p className="text-[12px] text-slate-500 mt-1">“{r.note}”</p>}
-                      {r.status === "approved" && <p className="text-[12px] text-[#1FAF65] mt-2">Added to the catalog{resolved ? ` at ${resolved.price} ${currency.code}` : ""}.</p>}
+                      {r.status === "approved" && <p className="text-[12px] text-[#1FAF65] mt-2">Added to the catalog{resolved ? ` as ${label(resolved)}` : ""}.</p>}
                       {r.status === "merged" && <p className="text-[12px] text-slate-600 mt-2">Merged into {resolved ? label(resolved) : "an existing medicine"}.</p>}
                       {r.status === "rejected" && <p className="text-[12px] text-red-500 mt-2">Rejected{r.adminNote ? `: ${r.adminNote}` : "."}</p>}
                     </div>
                     {r.status === "pending" && (
                       <div className="flex gap-2 shrink-0">
-                        <button onClick={() => open(r, "approve")} className="px-4 py-2 rounded-xl text-[12px] font-semibold bg-[#6A8BFF] text-white">Add to catalog</button>
+                        <button onClick={() => open(r, "approve")} className="px-4 py-2 rounded-xl text-[12px] font-semibold bg-[#6A8BFF] text-white">Add composition</button>
                         <button onClick={() => open(r, "merge")} className="px-4 py-2 rounded-xl text-[12px] font-semibold border border-slate-200 text-slate-700">Merge</button>
                         <button onClick={() => open(r, "reject")} className="px-4 py-2 rounded-xl text-[12px] font-semibold border border-red-100 text-red-500">Reject</button>
                       </div>
@@ -189,18 +200,29 @@ export default function MedicineRequestsPage() {
                     <div className="mt-5 border-t border-slate-100 pt-5 flex flex-col gap-3 max-w-xl">
                       {active.kind === "approve" && (
                         <>
-                          <label className="text-[12px] text-slate-600">Price ({currency.code}) *
-                            <input className={inputCls} type="number" min="0" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} />
+                          <label className="text-[12px] text-slate-600">Composition (generic name) *
+                            <input className={inputCls} placeholder={`What is in “${r.name}”? e.g. Paracetamol`} value={composition} onChange={(e) => setComposition(e.target.value)} />
                           </label>
+                          <div className="grid grid-cols-2 gap-3">
+                            <label className="text-[12px] text-slate-600">Strength
+                              <input className={inputCls} value={strength} onChange={(e) => setStrength(e.target.value)} />
+                            </label>
+                            <label className="text-[12px] text-slate-600">Form
+                              <input className={inputCls} value={form} onChange={(e) => setForm(e.target.value)} />
+                            </label>
+                          </div>
                           <label className="flex items-center gap-2 text-[13px] text-slate-700">
                             <input type="checkbox" checked={rx} onChange={(e) => setRx(e.target.checked)} />
                             Prescription required
                           </label>
-                          <p className="text-[11px] text-slate-400">It is added to the catalog and stocked for {r.pharmacyName ?? "the pharmacy"} straight away.</p>
+                          <p className="text-[11px] text-slate-400">
+                            The composition is added to the catalog and stocked for {r.pharmacyName ?? "the pharmacy"} straight away,
+                            sold as “{r.name}”{r.price !== null && r.price !== undefined ? ` at ${r.price} ${currency.code}` : ""}.
+                          </p>
                         </>
                       )}
                       {active.kind === "merge" && (
-                        <label className="text-[12px] text-slate-600">Same as
+                        <label className="text-[12px] text-slate-600">Same composition as
                           <select className={inputCls} value={mergeId} onChange={(e) => setMergeId(e.target.value)}>
                             <option value="">Choose a catalog medicine…</option>
                             {suggestions(r, catalog).length > 0 && (
