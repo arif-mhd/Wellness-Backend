@@ -18,6 +18,7 @@ import {
   planSelection,
   parsePrice,
   catalogKeyCandidates,
+  packsNeeded,
 } from "../utils/catalogCore";
 
 // The central catalogue lists medicines by COMPOSITION only: the active
@@ -109,6 +110,7 @@ export async function setPharmacySelection(
 
   const plan = planSelection(items, byId, existing);
   if (plan.invalidPrice.length) throw new SelectionError("Prices must be valid non-negative numbers.", "INVALID_PRICE", plan.invalidPrice);
+  if (plan.invalidPack.length) throw new SelectionError("Pack size must include a number, e.g. 10 or \"10 Tablets\".", "INVALID_ITEM", plan.invalidPack);
   if (plan.missingPrice.length) throw new SelectionError("Enter your price for every medicine you tick.", "PRICE_REQUIRED", plan.missingPrice);
 
   const now = new Date().toISOString();
@@ -208,14 +210,14 @@ export async function getStockOffers(orgId: string, catalogIds: string[]) {
   const { resources } = await pharmacyProductsContainer.items
     .query({
       query:
-        `SELECT c.id, c.pharmacyId, c.catalogId, c.price, c.name FROM c WHERE c.status = 'approved' AND c.inStock != false ` +
+        `SELECT c.id, c.pharmacyId, c.catalogId, c.price, c.name, c.numberOfTablets FROM c WHERE c.status = 'approved' AND c.inStock != false ` +
         `AND (NOT IS_DEFINED(c.flagged) OR c.flagged = false) AND ${pClause} AND ARRAY_CONTAINS(@catIds, c.catalogId)`,
       parameters: [...pParams, { name: "@catIds", value: catalogIds }],
     } as any)
     .fetchAll();
   for (const r of resources as any[]) {
     if (!stock.has(r.catalogId)) stock.set(r.catalogId, []);
-    stock.get(r.catalogId)!.push({ pharmacyId: r.pharmacyId, productId: r.id, price: r.price, name: r.name });
+    stock.get(r.catalogId)!.push({ pharmacyId: r.pharmacyId, productId: r.id, price: r.price, name: r.name, packSize: r.numberOfTablets ?? null });
   }
 
   const holders = [...new Set((resources as any[]).map((r) => r.pharmacyId))];
@@ -308,72 +310,124 @@ export async function resolveCatalogIdForProduct(product: any): Promise<string |
 
 export interface EmrMedicineLine {
   id: string;
+  /** The doctor's name for it. */
   name?: string;
-  /** The specific product the doctor picked (usually at the clinic's own pharmacy). */
-  productId: string;
+  /** Prescribed by composition: the catalogue entry the doctor picked (preferred). */
+  catalogId?: string | null;
+  /** Older prescriptions: the specific product the doctor picked at the clinic's pharmacy. */
+  productId?: string | null;
   /** The prescribed total number of units (frequency x duration). */
   quantity?: number;
+}
+
+export interface ConsultLineDetail {
+  emrId: string;
+  /** What it will be supplied as: the fulfilling pharmacy's brand, else the doctor's name. */
+  name: string;
+  catalogId: string | null;
+  productId: string | null;
+  /** Whole packs that cover the prescribed quantity, from the chosen pharmacy's pack size. */
+  packs: number;
+  packSize: string | null;
+  unitPrice: number | null;
+  lineTotal: number | null;
+  available: boolean;
 }
 
 export interface ConsultOrderPlan {
   /** Order lines ready for validateOrderItems. */
   lines: { medicine_id: string; quantity: number }[];
-  /** Prescribed medicines no pharmacy near the patient stocks (by the doctor's name for them). */
+  /** One entry per prescribed medicine, available or not — what the patient is shown. */
+  details: ConsultLineDetail[];
+  /** The prescribed medicines no pharmacy near the patient stocks (the doctor's names for them). */
   outOfStock: string[];
+  /** Sum of the available lines at the fulfilling pharmacies' own prices. */
+  subtotal: number;
 }
 
-/** Turns the prescribed medicines into order lines. Each one is mapped to its
- *  composition and routed to the nearest pharmacy that has it, exactly like the
- *  shop. A medicine with no matching composition (a legacy product nobody has
- *  put in the catalogue) keeps the product the doctor picked, as before. The
- *  number of packs is worked out from the pack size of the product actually
- *  chosen, since pack sizes differ between pharmacies' brands. */
-export async function planConsultOrder(
-  orgId: string,
-  medicines: EmrMedicineLine[],
-  patient: LatLng,
-  packsFor: (productId: string, totalUnits: number | undefined) => Promise<number>
-): Promise<ConsultOrderPlan> {
-  const ids = [...new Set(medicines.map((m) => m.productId))];
-  const { resources } = await pharmacyProductsContainer.items
-    .query({ query: "SELECT * FROM c WHERE ARRAY_CONTAINS(@ids, c.id)", parameters: [{ name: "@ids", value: ids }] })
-    .fetchAll();
-  const productById = new Map((resources as any[]).map((p) => [p.id, p]));
+/** Turns a prescription into order lines, and is also what the preview shows, so
+ *  the amount a patient sees is the amount they are charged. Each medicine is
+ *  mapped to its composition (the doctor's pick, or for older prescriptions the
+ *  composition of the product they chose) and routed to the nearest pharmacy
+ *  that has it, exactly like the shop. Packs are sized from the pack size of the
+ *  product actually chosen. A medicine with no composition match keeps the
+ *  product the doctor picked, as before. */
+export async function planConsultOrder(orgId: string, medicines: EmrMedicineLine[], patient: LatLng): Promise<ConsultOrderPlan> {
+  const productIds = [...new Set(medicines.map((m) => m.productId).filter((x): x is string => !!x))];
+  const productById = new Map<string, any>();
+  if (productIds.length) {
+    const { resources } = await pharmacyProductsContainer.items
+      .query({ query: "SELECT * FROM c WHERE ARRAY_CONTAINS(@ids, c.id)", parameters: [{ name: "@ids", value: productIds }] })
+      .fetchAll();
+    for (const p of resources as any[]) productById.set(p.id, p);
+  }
 
   const routable: { med: EmrMedicineLine; catalogId: string }[] = [];
   const legacy: EmrMedicineLine[] = [];
   for (const med of medicines) {
-    const product = productById.get(med.productId);
-    const catalogId = product ? await resolveCatalogIdForProduct(product) : null;
+    let catalogId: string | null = med.catalogId ?? null;
+    if (!catalogId && med.productId) {
+      const product = productById.get(med.productId);
+      catalogId = product ? await resolveCatalogIdForProduct(product) : null;
+    }
     if (catalogId) routable.push({ med, catalogId }); else legacy.push(med);
   }
 
+  const details: ConsultLineDetail[] = [];
   const lines: { medicine_id: string; quantity: number }[] = [];
   const outOfStock: string[] = [];
+  const nameOf = (m: EmrMedicineLine) => m.name?.trim() || "A prescribed medicine";
 
   if (routable.length) {
     // One catalogue line per composition, even if the doctor listed it twice.
-    const totalByCatalog = new Map<string, { med: EmrMedicineLine; total: number }>();
+    const groups = new Map<string, { meds: EmrMedicineLine[]; total: number }>();
     for (const r of routable) {
-      const prev = totalByCatalog.get(r.catalogId);
-      totalByCatalog.set(r.catalogId, { med: prev?.med ?? r.med, total: (prev?.total ?? 0) + (r.med.quantity ?? 0) });
+      const g = groups.get(r.catalogId) ?? { meds: [], total: 0 };
+      g.meds.push(r.med);
+      g.total += r.med.quantity ?? 0;
+      groups.set(r.catalogId, g);
     }
-    const routed = await routeForPatient(
-      orgId,
-      [...totalByCatalog.keys()].map((catalogId) => ({ catalogId, quantity: 1 })),
-      patient
-    );
-    for (const catalogId of routed.outOfStock) outOfStock.push(totalByCatalog.get(catalogId)?.med.name ?? "A prescribed medicine");
-    for (const pkg of routed.packages) {
-      for (const line of pkg.lines) {
-        const entry = totalByCatalog.get(line.catalogId)!;
-        lines.push({ medicine_id: line.productId, quantity: await packsFor(line.productId, entry.total || undefined) });
-      }
+    const routed = await routeForPatient(orgId, [...groups.keys()].map((catalogId) => ({ catalogId, quantity: 1 })), patient);
+    const chosen = new Map(routed.packages.flatMap((p) => p.lines).map((l) => [l.catalogId, l]));
+    for (const [catalogId, g] of groups) {
+      const line = chosen.get(catalogId);
+      g.meds.forEach((med, idx) => {
+        if (!line) {
+          outOfStock.push(nameOf(med));
+          details.push({ emrId: med.id, name: nameOf(med), catalogId, productId: null, packs: 0, packSize: null, unitPrice: null, lineTotal: null, available: false });
+          return;
+        }
+        // The packs cover the combined quantity once; duplicates of the same composition add nothing more.
+        const packs = idx === 0 ? packsNeeded(g.total || undefined, line.packSize) : 0;
+        const unitPrice = line.unitPrice;
+        details.push({
+          emrId: med.id, name: line.name ?? nameOf(med), catalogId, productId: line.productId, packs, packSize: line.packSize,
+          unitPrice, lineTotal: unitPrice !== null ? unitPrice * packs : null, available: true,
+        });
+        if (idx === 0) lines.push({ medicine_id: line.productId, quantity: packs });
+      });
     }
   }
 
   for (const med of legacy) {
-    lines.push({ medicine_id: med.productId, quantity: await packsFor(med.productId, med.quantity) });
+    const product = med.productId ? productById.get(med.productId) : null;
+    if (!product) {
+      outOfStock.push(nameOf(med));
+      details.push({ emrId: med.id, name: nameOf(med), catalogId: null, productId: med.productId ?? null, packs: 0, packSize: null, unitPrice: null, lineTotal: null, available: false });
+      continue;
+    }
+    const packs = packsNeeded(med.quantity, product.numberOfTablets);
+    const unitPrice = typeof product.price === "number" ? product.price : null;
+    details.push({
+      emrId: med.id, name: product.name ?? nameOf(med), catalogId: null, productId: product.id, packs,
+      packSize: product.numberOfTablets ?? null, unitPrice, lineTotal: unitPrice !== null ? unitPrice * packs : null, available: true,
+    });
+    lines.push({ medicine_id: product.id, quantity: packs });
   }
-  return { lines, outOfStock };
+
+  const subtotal = details.reduce((sum, d) => sum + (d.available && d.lineTotal !== null ? d.lineTotal : 0), 0);
+  // Keep the doctor's order.
+  const order = new Map(medicines.map((m, i) => [m.id, i]));
+  details.sort((a, b) => (order.get(a.emrId) ?? 0) - (order.get(b.emrId) ?? 0));
+  return { lines, details, outOfStock, subtotal };
 }

@@ -41,6 +41,7 @@ router.get("/catalogue", async (req: SessionRequest, res: Response) => {
           id: m.id, name: m.name, strength: m.strength, form: m.form, category: m.category,
           requiresPrescription: m.requiresPrescription, selected: !!mine,
           brandName: mine?.brandName ?? null, manufacturer: mine?.manufacturer ?? null,
+          numberOfTablets: mine?.numberOfTablets ?? null,
           price: typeof mine?.price === "number" ? mine.price : null,
         };
       }),
@@ -48,7 +49,8 @@ router.get("/catalogue", async (req: SessionRequest, res: Response) => {
   } catch (err) { fail(res, err, "Inventory catalogue error:"); }
 });
 
-// PUT /api/pharmacy/inventory/selection — body { items: [{ catalogId, brandName?, price, manufacturer? }] }.
+// PUT /api/pharmacy/inventory/selection — body { items: [{ catalogId, brandName?, price, manufacturer?, numberOfTablets? }] }.
+// `numberOfTablets` is the pack size ("10 Tablets" or 10); prescriptions are converted into whole packs from it.
 // The list is the complete set of ticked medicines. Each one needs the
 // pharmacy's own price (brand is optional: empty means sold under the
 // composition name). Nothing is saved if any price is missing -> 400 PRICE_REQUIRED

@@ -7,6 +7,7 @@ import { DEMO_LOCATIONS, LatLng, parseLocation } from "../utils/geo";
 import { listCatalog, getStockOffers, routeForPatient, availability, toPatientMedicine } from "../services/centralCatalogue";
 import { routeCart, medicineKey, StockOffer } from "../utils/pharmacyRouting";
 import { genericsForBrand } from "../utils/medicineBrands";
+import { searchRxnorm } from "../services/rxnormService";
 import { catalogMedicinesContainer } from "../config/cosmos";
 
 const router = Router();
@@ -19,6 +20,50 @@ router.get("/demo-locations", (_req: Request, res: Response) => {
   res.json({
     locations: Object.entries(DEMO_LOCATIONS).map(([id, l]) => ({ id, label: l.label, lat: l.lat, lng: l.lng })),
   });
+});
+
+// GET /api/pharmacy/compositions?search=&limit=&external=true
+// What a doctor searches when prescribing: catalogue COMPOSITIONS (not a
+// pharmacy's brands), so a prescription is not tied to one pharmacy's stock —
+// the patient's order is fulfilled by whichever nearby pharmacy has it. A brand
+// typed in the search ("Panadol") finds its composition. With external=true the
+// RxNorm drug dictionary is added as reference-only entries (not orderable),
+// same as the prescribing search always offered.
+router.get("/compositions", async (req: Request, res: Response) => {
+  try {
+    const { search, limit = "8", external } = req.query as Record<string, string>;
+    const max = Math.min(Math.max(parseInt(limit, 10) || 8, 1), 50);
+    const q = search?.trim() ?? "";
+    let catalog = await listCatalog();
+    if (q) {
+      const key = medicineKey(q);
+      const generics = genericsForBrand(q).map((g) => medicineKey(g));
+      catalog = catalog.filter((m) => m.key.includes(key) || generics.some((g) => m.key.startsWith(g)));
+    }
+    const out: any[] = catalog.slice(0, max).map((m) => ({
+      id: m.id,
+      name: m.name,
+      strength: m.strength,
+      form: m.form,
+      category: m.category,
+      requires_prescription: m.requiresPrescription,
+      source: "catalogue" as const,
+    }));
+    if ((external === "true" || external === "1") && q.length >= 3 && out.length < max) {
+      const have = new Set(out.map((m) => medicineKey(m.name)));
+      for (const c of await searchRxnorm(q, 10)) {
+        const k = medicineKey(c.name);
+        if (have.has(k)) continue;
+        have.add(k);
+        out.push({ id: `rxnorm-${c.rxcui}`, name: c.name, strength: null, form: null, category: null, requires_prescription: null, source: "external" as const, rxcui: c.rxcui });
+        if (out.length >= max) break;
+      }
+    }
+    res.json(out);
+  } catch (err) {
+    console.error("Compositions search error:", err);
+    res.status(500).json({ error: "Internal server error" });
+  }
 });
 
 // GET /api/pharmacy/central-catalogue/:id?demoLocation=|lat=&lng=
@@ -92,7 +137,7 @@ router.post("/route-cart", requireRole("patient"), requireFeature("pharmacy"), a
         distanceKm: p.distanceKm,
         // `name` is what the fulfilling pharmacy sells it as (its brand) and
         // `unit_price` is that pharmacy's price — shown once the cart is routed.
-        items: p.lines.map((l) => ({ catalog_id: l.catalogId, quantity: l.quantity, name: l.name, unit_price: l.unitPrice })),
+        items: p.lines.map((l) => ({ catalog_id: l.catalogId, quantity: l.quantity, name: l.name, unit_price: l.unitPrice, pack_size: l.packSize })),
       })),
       outOfStock: result.outOfStock,
     });

@@ -15,6 +15,8 @@ export interface StockOffer {
   /** The pharmacy's own price and brand for this composition. */
   price?: number;
   name?: string;
+  /** Units per pack at this pharmacy ("10 Tablets"). */
+  packSize?: string | null;
 }
 
 export interface RoutedLine {
@@ -25,6 +27,8 @@ export interface RoutedLine {
   unitPrice: number | null;
   /** What the chosen pharmacy sells it as (its brand), if known. */
   name: string | null;
+  /** Units per pack at the chosen pharmacy, if it recorded one. */
+  packSize: string | null;
 }
 
 export interface RoutedPackage {
@@ -100,6 +104,7 @@ export function routeCart(input: RoutingInput): RoutingResult {
       quantity: line.quantity,
       unitPrice: offer.price ?? null,
       name: offer.name ?? null,
+      packSize: offer.packSize ?? null,
     });
   };
 

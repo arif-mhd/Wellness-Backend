@@ -124,3 +124,41 @@ test("suggestion terms match compositions by whole name or leading word, not sub
   assert.deepEqual(matchCatalogByTerms(cat, ["acetamin"]), [], "a fragment of a word is not a match");
   assert.deepEqual(matchCatalogByTerms(cat, ["pa", "  "]), [], "too-short terms are ignored");
 });
+
+import { packsNeeded, packSizeOf, cleanPackSize } from "./catalogCore";
+
+test("pack sizes: '10', 10 and '10 Tablets' all mean ten units; blanks and words do not", () => {
+  assert.equal(packSizeOf("10"), 10);
+  assert.equal(packSizeOf(10), 10);
+  assert.equal(packSizeOf("15 Tablets"), 15);
+  assert.equal(packSizeOf("Strip"), null);
+  assert.equal(packSizeOf(""), null);
+  assert.equal(packSizeOf(0), null);
+  assert.equal(cleanPackSize("  20 Capsules "), "20 Capsules");
+  assert.equal(cleanPackSize(10), "10");
+  assert.equal(cleanPackSize("   "), null);
+});
+
+test("a prescription becomes whole packs of the chosen brand's pack size", () => {
+  assert.equal(packsNeeded(10, "10 Tablets"), 1);
+  assert.equal(packsNeeded(11, "10"), 2);
+  assert.equal(packsNeeded(30, "15 Tablets"), 2);
+  assert.equal(packsNeeded(10, null), 1, "no pack size recorded -> one pack");
+  assert.equal(packsNeeded(undefined, "10"), 1);
+  assert.equal(packsNeeded(0, "10"), 1);
+});
+
+test("a pharmacy's pack size is kept on its product and survives a re-save", () => {
+  const first = buildLinkedProduct({ pharmacyId: "ph1", cat: para, item: { catalogId: para.id, price: 9, numberOfTablets: "10 Tablets" }, live: true, now: "T1" });
+  assert.equal(first.numberOfTablets, "10 Tablets");
+  const again = buildLinkedProduct({ pharmacyId: "ph1", cat: para, prev: first, item: { catalogId: para.id }, live: true, now: "T2" });
+  assert.equal(again.numberOfTablets, "10 Tablets");
+  const changed = buildLinkedProduct({ pharmacyId: "ph1", cat: para, prev: first, item: { catalogId: para.id, numberOfTablets: 20 }, live: true, now: "T3" });
+  assert.equal(changed.numberOfTablets, "20");
+});
+
+test("an unreadable pack size is reported before anything is saved", () => {
+  const byId = new Map([[para.id, para]]);
+  const plan = planSelection([{ catalogId: para.id, price: 5, numberOfTablets: "strip" }], byId, new Map());
+  assert.deepEqual(plan.invalidPack, [para.id]);
+});
