@@ -95,6 +95,9 @@ All three workstreams are implemented and typecheck, but **none of the UI has be
 - **Tests:** `setPharmacySelection`, request create/approve/merge, `syncCatalogToProducts`, and the new routes have no automated tests (need a fake Cosmos; the pure logic — routing, brand/composition matching, stock-row cleanup, catalogue rules and selection validation — is tested, 73 backend tests total).
 - **Sample demo files** (`demo-stock.xlsx`, a PDF) are not made yet.
 - **Seeded pharmacies have no logins.** To demo the pharmacy portal you need a real pharmacy account; run `migrateToCentralCatalogue.ts --demo-locations` or set its location in Settings.
+- **Pharmacy location is required at sign-up** (portal validation) and My Stock shows a red "Patients can't find your pharmacy yet" warning if it is missing (a pharmacy with no coordinates is never routed to). Admin-created pharmacies may still lack one.
+- **Existing stock keeps showing until the catalogue is used:** while the central catalogue has no active compositions, the patient app falls back to the old per-pharmacy list (`GET /central-catalogue/status`). Once compositions exist, only catalogue medicines are shown: run `migrateToCentralCatalogue.ts` (dry run first) to bring existing pharmacy products across, or have pharmacies tick their stock.
+- **Pharmacies can request a missing medicine by hand** (My Stock → "Can't find a medicine? Request it": name, strength, form, price, pack size, prescription flag, note); pack size carries through admin approval.
 - **Onboarding is a prompt, not a gate:** a newly approved pharmacy sees the dashboard banner, but nothing forces the upload. If a hard gate is wanted, redirect to `/dashboard/stock` until `selected` is non-empty.
 - **Doctor/consultation orders and chat suggestions are routed too** (done):
   - **Prescribing by composition:** the doctor portal's medicine search (`components/video-call/AddMedicines.tsx`) now calls `GET /api/pharmacy/compositions` and saves `catalogId` on the EMR medicine (no pharmacy product is picked). Older prescriptions with only a `productId` still work (mapped to their composition, else kept as the product the doctor chose).
@@ -106,7 +109,7 @@ All three workstreams are implemented and typecheck, but **none of the UI has be
 - **Catalogue is global**, not per organisation (pharmacy availability is still scoped to the org's pharmacies).
 - **Price shown while browsing is an estimate**: it is the nearest pharmacy's price for one unit. When several items are consolidated into one package the fulfilling pharmacy can differ from each item's nearest one, so the final price is only certain after checkout routes the cart.
 - **Manufacturer / image** are not in the catalogue any more (brand-specific); the pharmacy product can still carry a `manufacturer`. Pack size is recorded per pharmacy product (see above).
-- **Real GPS** is not implemented: the app sends a preset area id (`demoLocation`). The backend already accepts `location: {lat,lng}`; the app would need location permission + sending coordinates instead.
+- **Real GPS** is implemented in the patient app (`expo-location`, "Use my current location" in the delivery-area picker); presets remain as a fallback. The app sends `location: {lat,lng}` in request bodies and `lat`/`lng` in query strings. `expo-location` is a native module: dev/production builds need a rebuild (Expo Go already includes it).
 - **Excel `.xls`** (old format) is not read; the portal asks for `.xlsx`/CSV. Admin catalogue import is CSV only.
 - The edit page for pharmacies' *legacy* (non-catalogue) products is unchanged.
 

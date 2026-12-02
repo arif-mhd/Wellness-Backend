@@ -22,6 +22,22 @@ router.get("/demo-locations", (_req: Request, res: Response) => {
   });
 });
 
+// GET /api/pharmacy/central-catalogue/status
+// Whether the central catalogue has any active compositions yet. Until it does the
+// patient app keeps showing the old per-pharmacy list, so existing stock doesn't
+// disappear from the app before the catalogue is filled in.
+router.get("/central-catalogue/status", async (_req: Request, res: Response) => {
+  try {
+    const { resources } = await catalogMedicinesContainer.items
+      .query("SELECT TOP 1 c.id FROM c WHERE c.status = 'active'")
+      .fetchAll();
+    res.json({ populated: resources.length > 0 });
+  } catch (err) {
+    console.error("Catalogue status error:", err);
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
 // GET /api/pharmacy/compositions?search=&limit=&external=true
 // What a doctor searches when prescribing: catalogue COMPOSITIONS (not a
 // pharmacy's brands), so a prescription is not tied to one pharmacy's stock —

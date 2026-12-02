@@ -19,6 +19,8 @@ import {
   parsePrice,
   catalogKeyCandidates,
   packsNeeded,
+  cleanPackSize,
+  packSizeOf,
 } from "../utils/catalogCore";
 
 // The central catalogue lists medicines by COMPOSITION only: the active
@@ -145,6 +147,8 @@ export interface MedicineRequestInput {
   note?: string | null;
   /** The pharmacy's own price — required: it is used when the request is approved. */
   price?: number | string | null;
+  /** Units per pack of its brand ("10 Tablets"), carried over on approval. */
+  numberOfTablets?: string | number | null;
 }
 
 export async function createMedicineRequest(pharmacyId: string, input: MedicineRequestInput) {
@@ -152,6 +156,8 @@ export async function createMedicineRequest(pharmacyId: string, input: MedicineR
   if (!name) throw new Error("name is required.");
   const price = parsePrice(input.price);
   if (price === null || Number.isNaN(price)) throw new Error("price is required (your price for this medicine).");
+  const numberOfTablets = cleanPackSize(input.numberOfTablets);
+  if (numberOfTablets && packSizeOf(numberOfTablets) === null) throw new Error("pack size must include a number, e.g. 10 or \"10 Tablets\".");
   const key = medicineKey(name, input.strength);
 
   // Already in the catalogue — by composition name, or because the name is a
@@ -185,6 +191,7 @@ export async function createMedicineRequest(pharmacyId: string, input: MedicineR
     requiresPrescription: input.requiresPrescription === true,
     note: input.note?.trim() || null,
     price,
+    numberOfTablets,
     key,
     status: "pending" as "pending" | "approved" | "merged" | "rejected",
     resolvedCatalogId: null as string | null,

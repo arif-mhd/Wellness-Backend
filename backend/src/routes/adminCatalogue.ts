@@ -28,7 +28,12 @@ const fail = (res: Response, err: unknown, label: string) => {
 // brand is the name it asked for unless that is just the composition itself.
 function stockItemFromRequest(request: any, cat: { id: string; name: string; strength: string | null }) {
   const sameAsComposition = medicineKey(request.name, request.strength) === medicineKey(cat.name, cat.strength);
-  return { catalogId: cat.id, brandName: sameAsComposition ? null : request.name, price: request.price };
+  return {
+    catalogId: cat.id,
+    brandName: sameAsComposition ? null : request.name,
+    price: request.price,
+    ...(request.numberOfTablets ? { numberOfTablets: request.numberOfTablets } : {}),
+  };
 }
 
 // A request created before pharmacies priced their own stock has no price to carry over.

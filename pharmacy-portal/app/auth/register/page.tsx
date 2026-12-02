@@ -62,6 +62,8 @@ export default function RegisterPage() {
       return null;
     }
     if (!ownerName || !pharmacyName || !licenseNumber || !phone) return "Owner name, pharmacy name, license number and phone are required.";
+    // Orders go to the nearest pharmacy, so without a map location nobody is ever routed here.
+    if (!coordinates) return "Choose your pharmacy's map location so nearby patients can find you.";
     const missingIdentityField = pharmacyIdentityFields.find((f) => f.required && !pharmacyIdentityValues[f.key]);
     if (missingIdentityField) return `${missingIdentityField.label} is required.`;
     return null;
@@ -211,7 +213,7 @@ export default function RegisterPage() {
                 </div>
               ))}
               <div>
-                <label className="block text-xs font-outfit font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Map location</label>
+                <label className="block text-xs font-outfit font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Map location *</label>
                 <LocationPicker value={coordinates} onChange={setCoordinates}
                   inputClassName="w-full h-12 px-4 bg-[#f3f4fd] rounded-xl text-sm font-outfit text-slate-800 placeholder-slate-400 border border-transparent focus:outline-none focus:ring-2 focus:ring-[#22c55e]/40 transition" />
               </div>

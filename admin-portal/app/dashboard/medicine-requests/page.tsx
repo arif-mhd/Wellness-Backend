@@ -17,6 +17,7 @@ interface MedicineRequest {
   note: string | null;
   /** The pharmacy's own price for it. Carried over when the request is approved or merged. */
   price: number | null;
+  numberOfTablets?: string | null;
   status: "pending" | "approved" | "merged" | "rejected";
   resolvedCatalogId: string | null;
   adminNote: string | null;
@@ -180,7 +181,7 @@ export default function MedicineRequestsPage() {
                         {r.form ? ` · ${r.form}` : ""}{r.category ? ` · ${r.category}` : ""}
                       </p>
                       <p className="text-[12px] text-slate-500 mt-0.5">
-                        Sold by the pharmacy as “{r.name}”{r.price !== null && r.price !== undefined ? ` at ${r.price} ${currency.code}` : " (no price given — ask them to resend)"}
+                        Sold by the pharmacy as “{r.name}”{r.price !== null && r.price !== undefined ? ` at ${r.price} ${currency.code}` : " (no price given — ask them to resend)"}{r.numberOfTablets ? ` · pack of ${r.numberOfTablets}` : ""}
                       </p>
                       {r.note && <p className="text-[12px] text-slate-500 mt-1">“{r.note}”</p>}
                       {r.status === "approved" && <p className="text-[12px] text-[#1FAF65] mt-2">Added to the catalog{resolved ? ` as ${label(resolved)}` : ""}.</p>}

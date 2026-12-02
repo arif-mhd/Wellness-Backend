@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useAccountRole } from "@/hooks/useAccountRole";
 import { useCountryConfig } from "@/components/CountryConfigContext";
 import { apiFetch } from "@/lib/apiFetch";
@@ -18,7 +19,7 @@ interface CatalogItem {
 interface Entry { brandName: string; price: string; packSize: string }
 const blankEntry = (): Entry => ({ brandName: "", price: "", packSize: "" });
 interface MedicineRequest {
-  id: string; name: string; strength: string | null; price: number | null;
+  id: string; name: string; strength: string | null; price: number | null; numberOfTablets?: string | null;
   status: "pending" | "approved" | "merged" | "rejected"; adminNote: string | null; createdAt: string;
 }
 interface Unmatched extends StockRow { priceText: string }
@@ -63,6 +64,22 @@ export default function StockPage() {
   const [toRequest, setToRequest] = useState<Set<number>>(new Set());
   const [requesting, setRequesting] = useState(false);
   const [requests, setRequests] = useState<MedicineRequest[]>([]);
+
+  // Request one medicine by hand (the upload only covers what is in a file).
+  const blankRequest = { name: "", strength: "", form: "", price: "", packSize: "", rx: false, note: "" };
+  const [reqForm, setReqForm] = useState(blankRequest);
+  const [reqSending, setReqSending] = useState(false);
+  const [reqMsg, setReqMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+
+  // Patients are matched to the nearest pharmacy, so a pharmacy with no map
+  // location is never offered to anyone. Warn clearly rather than fail silently.
+  const [hasLocation, setHasLocation] = useState<boolean | null>(null);
+  useEffect(() => {
+    apiFetch("/api/pharmacy/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d?.pharmacy) setHasLocation(typeof d.pharmacy.coordinates?.lat === "number"); })
+      .catch(() => {});
+  }, []);
 
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
@@ -245,6 +262,45 @@ export default function StockPage() {
     }
   }
 
+  async function sendRequest() {
+    setReqMsg(null);
+    if (!reqForm.name.trim()) { setReqMsg({ type: "error", text: "Enter the medicine name." }); return; }
+    if (!validPrice(reqForm.price)) { setReqMsg({ type: "error", text: "Enter your price for this medicine." }); return; }
+    setReqSending(true);
+    try {
+      const res = await apiFetch("/api/pharmacy/inventory/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          items: [{
+            name: reqForm.name.trim(), strength: reqForm.strength.trim() || null, form: reqForm.form.trim() || null,
+            price: Number(reqForm.price), numberOfTablets: reqForm.packSize.trim() || null,
+            requiresPrescription: reqForm.rx, note: reqForm.note.trim() || null,
+          }],
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? "Couldn't send the request.");
+      if (data.alreadyInCatalogue?.length) {
+        setReqMsg({ type: "ok", text: "That medicine is already in the catalogue — tick it in the list below and enter your brand and price." });
+      } else if (data.alreadyRequested) {
+        setReqMsg({ type: "ok", text: "You've already requested this one. It is waiting for the admin." });
+      } else if (data.invalid) {
+        setReqMsg({ type: "error", text: "Check the price and pack size (it needs a number, e.g. 10 or \"10 Tablets\")." });
+        return;
+      } else {
+        setReqMsg({ type: "ok", text: "Sent to the admin. Once it is added you'll find it in your list, already ticked." });
+        setReqForm(blankRequest);
+      }
+      const rRes = await apiFetch("/api/pharmacy/inventory/requests");
+      if (rRes.ok) setRequests((await rRes.json()).requests ?? []);
+    } catch (e: any) {
+      setReqMsg({ type: "error", text: e.message });
+    } finally {
+      setReqSending(false);
+    }
+  }
+
   async function save() {
     if (missingPrice.length) {
       setSaveMsg({ type: "error", text: `Enter your price for ${missingPrice.length} ticked medicine${missingPrice.length === 1 ? "" : "s"} before saving.` });
@@ -292,6 +348,16 @@ export default function StockPage() {
 
       {loadError && <p className="text-[13px] text-red-500 mb-4">{loadError}</p>}
 
+      {hasLocation === false && (
+        <div className="mb-6 rounded-xl border border-red-100 bg-red-50 px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <p className="text-[13px] text-red-700">
+            <span className="font-medium">Patients can't find your pharmacy yet.</span> Orders go to the nearest pharmacy, and yours has no
+            map location, so none of your medicines will be offered until you set one.
+          </p>
+          <Link href="/dashboard/settings" className="shrink-0 px-4 py-2 bg-white border border-red-200 text-red-700 rounded-lg text-[13px] font-medium">Set location</Link>
+        </div>
+      )}
+
       {/* Upload */}
       <div className={`${card} mb-6`}>
         <h2 className="text-[16px] font-medium text-[#383F45]">Upload your stock list</h2>
@@ -335,6 +401,31 @@ export default function StockPage() {
             </button>
           </div>
         )}
+      </div>
+
+      {/* Request a medicine that isn't in the catalogue */}
+      <div className={`${card} mb-6`}>
+        <h2 className="text-[16px] font-medium text-[#383F45]">Can't find a medicine? Request it</h2>
+        <p className="text-[12px] text-[#676E76] mt-1 mb-4">
+          Enter it as you sell it (brand is fine) with your price. The admin will add the composition it contains, and it then shows up
+          in your list, already ticked.
+        </p>
+        <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+          <input className={`${cellInput} col-span-2`} placeholder="Medicine name *" value={reqForm.name} onChange={(e) => setReqForm({ ...reqForm, name: e.target.value })} />
+          <input className={cellInput} placeholder="Strength e.g. 500mg" value={reqForm.strength} onChange={(e) => setReqForm({ ...reqForm, strength: e.target.value })} />
+          <input className={cellInput} placeholder="Form e.g. Tablet" value={reqForm.form} onChange={(e) => setReqForm({ ...reqForm, form: e.target.value })} />
+          <input className={cellInput} placeholder="Pack size e.g. 10" value={reqForm.packSize} onChange={(e) => setReqForm({ ...reqForm, packSize: e.target.value })} />
+          <input className={`${cellInput} ${reqForm.price && !validPrice(reqForm.price) ? "border-red-300" : ""}`} inputMode="decimal" placeholder={`Your price (${currency.symbol}) *`} value={reqForm.price} onChange={(e) => setReqForm({ ...reqForm, price: e.target.value })} />
+        </div>
+        <div className="flex flex-wrap items-center gap-4 mt-3">
+          <label className="flex items-center gap-2 text-[12px] text-[#383F45]">
+            <input type="checkbox" checked={reqForm.rx} onChange={(e) => setReqForm({ ...reqForm, rx: e.target.checked })} />
+            Needs a prescription
+          </label>
+          <input className={`${cellInput} flex-1 min-w-[200px]`} placeholder="Note for the admin (optional)" value={reqForm.note} onChange={(e) => setReqForm({ ...reqForm, note: e.target.value })} />
+          <button onClick={sendRequest} disabled={reqSending} className={btnPrimary}>{reqSending ? "Sending…" : "Send request"}</button>
+        </div>
+        {reqMsg && <p className={`text-[13px] mt-3 ${reqMsg.type === "ok" ? "text-[#1FAF65]" : "text-red-500"}`}>{reqMsg.text}</p>}
       </div>
 
       {/* Checklist */}
@@ -425,7 +516,7 @@ export default function StockPage() {
               <div key={r.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="text-[13px] text-[#383F45] font-medium">
-                    {label(r)}{typeof r.price === "number" ? <span className="text-[#9AA3AE] font-normal"> · {currency.symbol} {r.price}</span> : null}
+                    {label(r)}{typeof r.price === "number" ? <span className="text-[#9AA3AE] font-normal"> · {currency.symbol} {r.price}</span> : null}{r.numberOfTablets ? <span className="text-[#9AA3AE] font-normal"> · pack {r.numberOfTablets}</span> : null}
                   </p>
                   {r.status === "rejected" && r.adminNote && <p className="text-[12px] text-red-500">{r.adminNote}</p>}
                 </div>
