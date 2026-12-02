@@ -32,6 +32,8 @@ import { FhirError } from "../services/fhirClient";
 import { getFhirEncounters, getFhirNotes, getFhirObservations, getFhirContext } from "../services/fhirService";
 import { computeDietPlanProgress } from "../utils/dietPlanProgress";
 import { validateOrderItems, resolvePackQuantity, OrderItemInput } from "../utils/pharmacyOrders";
+import { planConsultOrder } from "../services/centralCatalogue";
+import { parseLocation } from "../utils/geo";
 import { resolveOrgId } from "../utils/orgScope";
 import PDFDocument from "pdfkit";
 import { drawPrescriptionPdf } from "../utils/prescriptionPdf";
@@ -1965,13 +1967,39 @@ router.post("/:id/order-medicines", requireRole("patient"), requireFeature("phar
     // however many of the pharmacy's own pack-sized SKUs actually cover it,
     // rather than ordering 1 pack per medicine regardless of how much was
     // prescribed.
-    const items: OrderItemInput[] = await Promise.all(
-      selected.map(async (m) => ({
-        medicine_id: m.productId,
-        quantity: await resolvePackQuantity(m.productId, m.quantity),
-      }))
-    );
     const orgId = await resolveOrgId(req);
+    let items: OrderItemInput[];
+    const patientLocation = parseLocation(req.body);
+    if (patientLocation) {
+      // With a delivery location, the prescription is fulfilled like the shop:
+      // each prescribed medicine is mapped to its composition and sent to the
+      // nearest pharmacy that has it in stock (not necessarily the clinic's
+      // own pharmacy the doctor picked it from). Medicines nobody near the
+      // patient stocks are reported and nothing is ordered.
+      const plan = await planConsultOrder(
+        orgId,
+        selected.map((m) => ({ id: m.id, name: m.name, productId: m.productId, quantity: m.quantity })),
+        patientLocation,
+        resolvePackQuantity
+      );
+      if (plan.outOfStock.length) {
+        res.status(409).json({
+          error: `Not available near you right now: ${plan.outOfStock.join(", ")}.`,
+          code: "OUT_OF_STOCK",
+          outOfStock: plan.outOfStock,
+        });
+        return;
+      }
+      items = plan.lines;
+    } else {
+      // No location sent (older app builds): keep the product the doctor picked.
+      items = await Promise.all(
+        selected.map(async (m) => ({
+          medicine_id: m.productId,
+          quantity: await resolvePackQuantity(m.productId, m.quantity),
+        }))
+      );
+    }
     const validation = await validateOrderItems(items, orgId);
     if (!validation.ok) {
       res.status(400).json({ error: validation.error });

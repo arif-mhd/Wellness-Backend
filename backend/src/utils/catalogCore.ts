@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from "uuid";
 import { medicineKey } from "./pharmacyRouting";
+import { genericsForBrand } from "./medicineBrands";
 
 // Pure catalogue rules (no database): what a composition looks like, what a
 // pharmacy must supply to stock one, and how a selection is validated. Kept
@@ -162,4 +163,41 @@ export function planSelection(
     else if (price === null && !(existingByCatalog.get(id)?.price >= 0)) missingPrice.push(id);
   }
   return { wanted: [...byId.values()].filter((i) => catalogById.has(i.catalogId)), unknown, missingPrice, invalidPrice };
+}
+
+const STRENGTH_IN_NAME = /\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu|%)/i;
+
+/** Catalogue keys a pharmacy product might correspond to, most specific first:
+ *  its generic name, the composition a known brand maps to (exactly one), then
+ *  its own name. Strength must agree, so the wrong dose is never matched. Pure. */
+export function catalogKeyCandidates(product: { name?: string | null; genericName?: string | null; brandName?: string | null; strength?: string | null }): string[] {
+  const strength = product.strength ?? (String(product.name ?? "").match(STRENGTH_IN_NAME)?.[0] ?? null);
+  const strip = (t: string) => t.replace(new RegExp(STRENGTH_IN_NAME.source, "gi"), " ").replace(/\s+/g, " ").trim();
+  const names: string[] = [];
+  const generic = typeof product.genericName === "string" ? strip(product.genericName) : "";
+  if (generic) names.push(generic);
+  const own = strip(String(product.brandName ?? product.name ?? ""));
+  const viaBrand = own ? genericsForBrand(own) : [];
+  if (viaBrand.length === 1) names.push(viaBrand[0]);
+  if (own) names.push(own);
+  const keys: string[] = [];
+  for (const n of names) {
+    const k = medicineKey(n, strength);
+    if (k && !keys.includes(k)) keys.push(k);
+  }
+  return keys;
+}
+
+/** Catalogue compositions that match any of the search terms (already expanded
+ *  to include generics of known brands). A term matches a composition when it is
+ *  the whole name or its leading word(s): "paracetamol" finds "Paracetamol 500mg"
+ *  and "Paracetamol 650mg" but not "Acetaminophen". Shorter names first. Pure. */
+export function matchCatalogByTerms(catalog: CatalogMedicine[], terms: string[], limit = 2): CatalogMedicine[] {
+  const wanted = terms.map((t) => medicineKey(t)).filter((t) => t.length >= 3);
+  if (!wanted.length) return [];
+  const hits = catalog.filter((m) => {
+    const name = medicineKey(m.name);
+    return wanted.some((t) => name === t || name.startsWith(t + " ") || m.key === t || m.key.startsWith(t + " "));
+  });
+  return hits.sort((a, b) => a.key.length - b.key.length || a.key.localeCompare(b.key)).slice(0, limit);
 }

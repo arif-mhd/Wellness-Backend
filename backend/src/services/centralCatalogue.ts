@@ -17,6 +17,7 @@ import {
   buildLinkedProduct,
   planSelection,
   parsePrice,
+  catalogKeyCandidates,
 } from "../utils/catalogCore";
 
 // The central catalogue lists medicines by COMPOSITION only: the active
@@ -242,4 +243,137 @@ export async function addPharmacyCatalogItem(pharmacyId: string, item: StockItem
   const current = await getPharmacySelection(pharmacyId);
   const keepers: StockItemInput[] = [...current.values()].map((p) => ({ catalogId: p.catalogId }));
   return setPharmacySelection(pharmacyId, [...keepers.filter((k) => k.catalogId !== item.catalogId), item]);
+}
+
+// The patient-facing medicine list: one row per COMPOSITION (brands differ per
+// pharmacy). `in_stock` says whether any pharmacy within range can supply it,
+// and `price` is what the pharmacy that would fulfil it charges — pharmacies
+// set their own prices. The pharmacy itself is never named.
+export function availability(
+  catalogId: string,
+  stock: Map<string, StockOffer[]>,
+  pharmacyLocations: Map<string, LatLng>,
+  patient: LatLng | null
+): { inStock: boolean; price: number } {
+  const offers = stock.get(catalogId) ?? [];
+  const cheapest = offers.reduce<number | null>((lo, o) => (typeof o.price === "number" && (lo === null || o.price < lo) ? o.price : lo), null);
+  if (!patient) return { inStock: offers.length > 0, price: cheapest ?? 0 };
+  const routed = routeCart({ lines: [{ catalogId, quantity: 1 }], stock, pharmacyLocations, patient });
+  if (routed.outOfStock.length) return { inStock: false, price: cheapest ?? 0 };
+  return { inStock: true, price: routed.packages[0]?.lines[0]?.unitPrice ?? cheapest ?? 0 };
+}
+
+export function toPatientMedicine(m: any, a: { inStock: boolean; price: number }) {
+  const inStock = a.inStock;
+  return {
+    id: m.id,
+    name: m.name,
+    generic_name: m.name,
+    brand_names: [] as string[],
+    category: m.category,
+    form: m.form,
+    strength: m.strength,
+    manufacturer: null,
+    description: m.description,
+    price: a.price,
+    in_stock: inStock,
+    requires_prescription: m.requiresPrescription,
+    image_url: null,
+    is_active: inStock,
+    numberOfTablets: null,
+    productSummary: m.productSummary,
+    recommendedFor: m.recommendedFor,
+    benefits: m.benefits,
+    sideEffects: m.sideEffects,
+    howToUse: m.howToUse,
+    source: "catalogue" as const,
+  };
+}
+
+// ─── Linking an existing pharmacy product to its composition ────────────────
+
+/** The catalogue item a pharmacy product is a brand of, or null when it has none.
+ *  Used to route orders that start from a specific product (a doctor's
+ *  prescription) to the nearest pharmacy by composition instead. */
+export async function resolveCatalogIdForProduct(product: any): Promise<string | null> {
+  if (typeof product?.catalogId === "string" && product.catalogId) return product.catalogId;
+  for (const key of catalogKeyCandidates(product)) {
+    const hit = await findCatalogByKey(key);
+    if (hit && hit.status === "active") return hit.id;
+  }
+  return null;
+}
+
+// ─── Consultation orders: a doctor's prescription, fulfilled by the nearest pharmacy ───
+
+export interface EmrMedicineLine {
+  id: string;
+  name?: string;
+  /** The specific product the doctor picked (usually at the clinic's own pharmacy). */
+  productId: string;
+  /** The prescribed total number of units (frequency x duration). */
+  quantity?: number;
+}
+
+export interface ConsultOrderPlan {
+  /** Order lines ready for validateOrderItems. */
+  lines: { medicine_id: string; quantity: number }[];
+  /** Prescribed medicines no pharmacy near the patient stocks (by the doctor's name for them). */
+  outOfStock: string[];
+}
+
+/** Turns the prescribed medicines into order lines. Each one is mapped to its
+ *  composition and routed to the nearest pharmacy that has it, exactly like the
+ *  shop. A medicine with no matching composition (a legacy product nobody has
+ *  put in the catalogue) keeps the product the doctor picked, as before. The
+ *  number of packs is worked out from the pack size of the product actually
+ *  chosen, since pack sizes differ between pharmacies' brands. */
+export async function planConsultOrder(
+  orgId: string,
+  medicines: EmrMedicineLine[],
+  patient: LatLng,
+  packsFor: (productId: string, totalUnits: number | undefined) => Promise<number>
+): Promise<ConsultOrderPlan> {
+  const ids = [...new Set(medicines.map((m) => m.productId))];
+  const { resources } = await pharmacyProductsContainer.items
+    .query({ query: "SELECT * FROM c WHERE ARRAY_CONTAINS(@ids, c.id)", parameters: [{ name: "@ids", value: ids }] })
+    .fetchAll();
+  const productById = new Map((resources as any[]).map((p) => [p.id, p]));
+
+  const routable: { med: EmrMedicineLine; catalogId: string }[] = [];
+  const legacy: EmrMedicineLine[] = [];
+  for (const med of medicines) {
+    const product = productById.get(med.productId);
+    const catalogId = product ? await resolveCatalogIdForProduct(product) : null;
+    if (catalogId) routable.push({ med, catalogId }); else legacy.push(med);
+  }
+
+  const lines: { medicine_id: string; quantity: number }[] = [];
+  const outOfStock: string[] = [];
+
+  if (routable.length) {
+    // One catalogue line per composition, even if the doctor listed it twice.
+    const totalByCatalog = new Map<string, { med: EmrMedicineLine; total: number }>();
+    for (const r of routable) {
+      const prev = totalByCatalog.get(r.catalogId);
+      totalByCatalog.set(r.catalogId, { med: prev?.med ?? r.med, total: (prev?.total ?? 0) + (r.med.quantity ?? 0) });
+    }
+    const routed = await routeForPatient(
+      orgId,
+      [...totalByCatalog.keys()].map((catalogId) => ({ catalogId, quantity: 1 })),
+      patient
+    );
+    for (const catalogId of routed.outOfStock) outOfStock.push(totalByCatalog.get(catalogId)?.med.name ?? "A prescribed medicine");
+    for (const pkg of routed.packages) {
+      for (const line of pkg.lines) {
+        const entry = totalByCatalog.get(line.catalogId)!;
+        lines.push({ medicine_id: line.productId, quantity: await packsFor(line.productId, entry.total || undefined) });
+      }
+    }
+  }
+
+  for (const med of legacy) {
+    lines.push({ medicine_id: med.productId, quantity: await packsFor(med.productId, med.quantity) });
+  }
+  return { lines, outOfStock };
 }

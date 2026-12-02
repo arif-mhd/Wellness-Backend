@@ -3,21 +3,16 @@ import { SessionRequest } from "supertokens-node/framework/express";
 import { requireRole } from "../middleware/requireRole";
 import { requireFeature } from "../middleware/requireFeature";
 import { resolveOrgId, resolveOrgIdFromHeader } from "../utils/orgScope";
-import { DEMO_LOCATIONS, LatLng, isLatLng } from "../utils/geo";
-import { listCatalog, getStockOffers, routeForPatient } from "../services/centralCatalogue";
+import { DEMO_LOCATIONS, LatLng, parseLocation } from "../utils/geo";
+import { listCatalog, getStockOffers, routeForPatient, availability, toPatientMedicine } from "../services/centralCatalogue";
 import { routeCart, medicineKey, StockOffer } from "../utils/pharmacyRouting";
 import { genericsForBrand } from "../utils/medicineBrands";
 import { catalogMedicinesContainer } from "../config/cosmos";
 
 const router = Router();
 
-// Preset locations let a demo run without real GPS. Always available as a
-// convenience list; the app decides whether to show the picker.
-export function parseLocation(body: any): LatLng | null {
-  if (isLatLng(body?.location)) return body.location;
-  const preset = typeof body?.demoLocation === "string" ? DEMO_LOCATIONS[body.demoLocation] : undefined;
-  return preset ? { lat: preset.lat, lng: preset.lng } : null;
-}
+// Re-exported so existing imports keep working; the implementation lives in utils/geo.
+export { parseLocation };
 
 // GET /api/pharmacy/demo-locations
 router.get("/demo-locations", (_req: Request, res: Response) => {
@@ -25,51 +20,6 @@ router.get("/demo-locations", (_req: Request, res: Response) => {
     locations: Object.entries(DEMO_LOCATIONS).map(([id, l]) => ({ id, label: l.label, lat: l.lat, lng: l.lng })),
   });
 });
-
-// The patient-facing medicine list: one row per COMPOSITION (brands differ per
-// pharmacy). `in_stock` says whether any pharmacy within range can supply it,
-// and `price` is what the pharmacy that would fulfil it charges — pharmacies
-// set their own prices. The pharmacy itself is never named.
-function availability(
-  catalogId: string,
-  stock: Map<string, StockOffer[]>,
-  pharmacyLocations: Map<string, LatLng>,
-  patient: LatLng | null
-): { inStock: boolean; price: number } {
-  const offers = stock.get(catalogId) ?? [];
-  const cheapest = offers.reduce<number | null>((lo, o) => (typeof o.price === "number" && (lo === null || o.price < lo) ? o.price : lo), null);
-  if (!patient) return { inStock: offers.length > 0, price: cheapest ?? 0 };
-  const routed = routeCart({ lines: [{ catalogId, quantity: 1 }], stock, pharmacyLocations, patient });
-  if (routed.outOfStock.length) return { inStock: false, price: cheapest ?? 0 };
-  return { inStock: true, price: routed.packages[0]?.lines[0]?.unitPrice ?? cheapest ?? 0 };
-}
-
-function toPatientMedicine(m: any, a: { inStock: boolean; price: number }) {
-  const inStock = a.inStock;
-  return {
-    id: m.id,
-    name: m.name,
-    generic_name: m.name,
-    brand_names: [] as string[],
-    category: m.category,
-    form: m.form,
-    strength: m.strength,
-    manufacturer: null,
-    description: m.description,
-    price: a.price,
-    in_stock: inStock,
-    requires_prescription: m.requiresPrescription,
-    image_url: null,
-    is_active: inStock,
-    numberOfTablets: null,
-    productSummary: m.productSummary,
-    recommendedFor: m.recommendedFor,
-    benefits: m.benefits,
-    sideEffects: m.sideEffects,
-    howToUse: m.howToUse,
-    source: "catalogue" as const,
-  };
-}
 
 // GET /api/pharmacy/central-catalogue/:id?demoLocation=|lat=&lng=
 router.get("/central-catalogue/:id", async (req: Request, res: Response) => {

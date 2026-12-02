@@ -93,3 +93,34 @@ test("invalid prices are reported, and a zero price is allowed", () => {
   assert.deepEqual(plan.invalidPrice, [para.id]);
   assert.deepEqual(plan.missingPrice, []);
 });
+
+import { catalogKeyCandidates, matchCatalogByTerms } from "./catalogCore";
+
+test("a product's catalogue keys: its generic name first, then the brand's composition, then its own name", () => {
+  assert.deepEqual(catalogKeyCandidates({ name: "Panadol", genericName: "Paracetamol", strength: "500mg" }), ["paracetamol 500mg", "panadol 500mg"]);
+  assert.deepEqual(catalogKeyCandidates({ name: "Panadol 500mg" }), ["paracetamol 500mg", "panadol 500mg"]);
+  assert.deepEqual(catalogKeyCandidates({ name: "Amoxicillin", strength: "250mg" }), ["amoxicillin 250mg"]);
+});
+
+test("a combination brand is not mapped to a composition", () => {
+  const keys = catalogKeyCandidates({ name: "Combiflam 400mg" });
+  assert.deepEqual(keys, ["combiflam 400mg"]);
+});
+
+test("a product with no strength produces strength-less keys, never a guess", () => {
+  assert.deepEqual(catalogKeyCandidates({ name: "Zyrtec" }), ["cetirizine", "zyrtec"]);
+});
+
+test("suggestion terms match compositions by whole name or leading word, not substrings", () => {
+  const cat = [
+    buildCatalogMedicine({ name: "Paracetamol", strength: "500mg" }),
+    buildCatalogMedicine({ name: "Paracetamol", strength: "650mg" }),
+    buildCatalogMedicine({ name: "Amoxicillin + Clavulanate", strength: "625mg" }),
+    buildCatalogMedicine({ name: "Acetaminophen", strength: "500mg" }),
+  ];
+  assert.deepEqual(matchCatalogByTerms(cat, ["paracetamol"]).map((m) => m.key), ["paracetamol 500mg", "paracetamol 650mg"]);
+  assert.deepEqual(matchCatalogByTerms(cat, ["paracetamol"], 1).map((m) => m.key), ["paracetamol 500mg"]);
+  assert.deepEqual(matchCatalogByTerms(cat, ["amoxicillin"]).map((m) => m.name), ["Amoxicillin + Clavulanate"]);
+  assert.deepEqual(matchCatalogByTerms(cat, ["acetamin"]), [], "a fragment of a word is not a match");
+  assert.deepEqual(matchCatalogByTerms(cat, ["pa", "  "]), [], "too-short terms are ignored");
+});

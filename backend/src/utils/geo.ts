@@ -45,3 +45,11 @@ export function parseCoordinates(v: any): { ok: true; value: LatLng | null } | {
   const candidate = { lat, lng };
   return isLatLng(candidate) ? { ok: true, value: candidate } : { ok: false };
 }
+
+// Where the patient is, from a request body: real coordinates, or one of the
+// demo preset ids (the app sends `demoLocation` instead of GPS in demo mode).
+export function parseLocation(body: any): LatLng | null {
+  if (isLatLng(body?.location)) return body.location;
+  const preset = typeof body?.demoLocation === "string" ? DEMO_LOCATIONS[body.demoLocation] : undefined;
+  return preset ? { lat: preset.lat, lng: preset.lng } : null;
+}
