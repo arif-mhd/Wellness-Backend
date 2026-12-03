@@ -36,6 +36,7 @@ export {
   StockItemInput,
   SelectionError,
   linkedProductId,
+  newListingId,
   buildCatalogMedicine,
   validateCatalogMedicine,
   parsePrice,
@@ -57,6 +58,21 @@ export async function findCatalogByKey(key: string): Promise<CatalogMedicine | n
   return (resources[0] as CatalogMedicine) ?? null;
 }
 
+// Finds a catalogue entry for a composition — by its full key (name+strength
+// +form) when the form is known, or by name+strength alone when it isn't, but
+// only when that's unambiguous (exactly one catalogue entry shares that
+// name+strength regardless of form). A request or uploaded stock row that
+// simply doesn't say the form should still be recognised as "already in the
+// catalogue" when there's only one form of it — never silently matched to the
+// wrong one when there's more than one.
+async function findCatalogMatch(name: string, strength?: string | null, form?: string | null): Promise<CatalogMedicine | null> {
+  const direct = await findCatalogByKey(medicineKey(name, strength, form));
+  if (direct || form) return direct;
+  const nsKey = medicineKey(name, strength);
+  const candidates = (await listCatalog()).filter((c) => medicineKey(c.name, c.strength) === nsKey);
+  return candidates.length === 1 ? candidates[0] : null;
+}
+
 // After an admin edits a composition, every pharmacy row linked to it is
 // refreshed (never the pharmacy's own brand or price). Retiring one takes it
 // out of stock everywhere rather than deleting pharmacy rows.
@@ -68,6 +84,7 @@ export async function syncCatalogToProducts(cat: CatalogMedicine): Promise<numbe
     await pharmacyProductsContainer.items.upsert({
       ...p,
       strength: cat.strength,
+      form: cat.form,
       category: cat.category,
       genericName: cat.name,
       requiresPrescription: cat.requiresPrescription,
@@ -84,20 +101,32 @@ export async function syncCatalogToProducts(cat: CatalogMedicine): Promise<numbe
   return resources.length;
 }
 
-export async function getPharmacySelection(pharmacyId: string): Promise<Map<string, any>> {
+// A pharmacy's linked rows, grouped by composition — more than one per
+// composition now means more than one brand+price listing of it. Rows from
+// before listings existed (no `listingId`) are returned too but can't be
+// matched to a specific incoming item, so `setPharmacySelection` below leaves
+// them alone rather than guessing.
+export async function getPharmacySelection(pharmacyId: string): Promise<Map<string, any[]>> {
   const { resources } = await pharmacyProductsContainer.items
     .query(
       { query: "SELECT * FROM c WHERE c.pharmacyId = @p AND IS_DEFINED(c.catalogId)", parameters: [{ name: "@p", value: pharmacyId }] },
       { partitionKey: pharmacyId }
     )
     .fetchAll();
-  return new Map((resources as any[]).map((p) => [p.catalogId, p]));
+  const byCatalogId = new Map<string, any[]>();
+  for (const p of resources as any[]) {
+    const arr = byCatalogId.get(p.catalogId) ?? [];
+    arr.push(p);
+    byCatalogId.set(p.catalogId, arr);
+  }
+  return byCatalogId;
 }
 
-// Make the pharmacy's linked stock exactly match `items`: new ticks get a
-// product row (brand + price required), unticked ones lose it. Rows with no
-// catalogId (legacy, un-migrated) are never touched. An existing row keeps its
-// own inStock toggle, and its brand/price unless new ones are supplied.
+// Make the pharmacy's linked stock exactly match `items`: a new listing (no
+// `listingId`) gets its own product row (brand + price required); an existing
+// one (`listingId` given) is updated in place; any existing listing whose
+// `listingId` isn't in `items` is removed. Several items may share a
+// `catalogId` now — that's just several brand listings of one composition.
 // Throws SelectionError — before writing anything — if a price is missing or invalid.
 export async function setPharmacySelection(
   pharmacyId: string,
@@ -108,9 +137,11 @@ export async function setPharmacySelection(
 
   const catalog = await listCatalog();
   const byId = new Map(catalog.map((c) => [c.id, c]));
-  const existing = await getPharmacySelection(pharmacyId);
+  const existingByCatalog = await getPharmacySelection(pharmacyId);
+  const existingByListingId = new Map<string, any>();
+  for (const rows of existingByCatalog.values()) for (const row of rows) if (row.listingId) existingByListingId.set(row.listingId, row);
 
-  const plan = planSelection(items, byId, existing);
+  const plan = planSelection(items, byId, existingByListingId);
   if (plan.invalidPrice.length) throw new SelectionError("Prices must be valid non-negative numbers.", "INVALID_PRICE", plan.invalidPrice);
   if (plan.invalidPack.length) throw new SelectionError("Pack size must include a number, e.g. 10 or \"10 Tablets\".", "INVALID_ITEM", plan.invalidPack);
   if (plan.missingPrice.length) throw new SelectionError("Enter your price for every medicine you tick.", "PRICE_REQUIRED", plan.missingPrice);
@@ -118,18 +149,20 @@ export async function setPharmacySelection(
   const now = new Date().toISOString();
   let added = 0;
   for (const item of plan.wanted) {
-    const prev = existing.get(item.catalogId);
+    const prev = item.listingId ? existingByListingId.get(item.listingId) : undefined;
     if (!prev) added++;
     const doc = buildLinkedProduct({ pharmacyId, cat: byId.get(item.catalogId)!, prev, item, live, now });
     await pharmacyProductsContainer.items.upsert(doc);
   }
 
-  const keep = new Set(plan.wanted.map((i) => i.catalogId));
+  const keepListingIds = new Set(plan.wanted.map((i) => i.listingId).filter((id): id is string => !!id));
   let removed = 0;
-  for (const [catalogId, p] of existing) {
-    if (!keep.has(catalogId)) {
-      await pharmacyProductsContainer.item(p.id, pharmacyId).delete();
-      removed++;
+  for (const rows of existingByCatalog.values()) {
+    for (const row of rows) {
+      if (row.listingId && !keepListingIds.has(row.listingId)) {
+        await pharmacyProductsContainer.item(row.id, pharmacyId).delete();
+        removed++;
+      }
     }
   }
   return { added, removed, unknown: plan.unknown };
@@ -158,14 +191,14 @@ export async function createMedicineRequest(pharmacyId: string, input: MedicineR
   if (price === null || Number.isNaN(price)) throw new Error("price is required (your price for this medicine).");
   const numberOfTablets = cleanPackSize(input.numberOfTablets);
   if (numberOfTablets && packSizeOf(numberOfTablets) === null) throw new Error("pack size must include a number, e.g. 10 or \"10 Tablets\".");
-  const key = medicineKey(name, input.strength);
+  const key = medicineKey(name, input.strength, input.form);
 
   // Already in the catalogue — by composition name, or because the name is a
   // known brand of a composition we list? Then it's a match, not a request.
-  const direct = await findCatalogByKey(key);
+  const direct = await findCatalogMatch(name, input.strength, input.form);
   if (direct) return { kind: "already_in_catalogue" as const, catalogId: direct.id };
   for (const generic of genericsForBrand(name)) {
-    const viaBrand = await findCatalogByKey(medicineKey(generic, input.strength));
+    const viaBrand = await findCatalogMatch(generic, input.strength, input.form);
     if (viaBrand) return { kind: "already_in_catalogue" as const, catalogId: viaBrand.id };
   }
 
@@ -246,12 +279,17 @@ export async function getPharmacyCatalogIds(pharmacyId: string): Promise<string[
   return [...(await getPharmacySelection(pharmacyId)).keys()];
 }
 
-// Stock one composition for a pharmacy with the brand and price it asked for
-// (used when an admin approves or merges a pharmacy's request).
+// Stock one composition for a pharmacy with the brand and price it asked for,
+// as one more listing alongside whatever it already sells (used when an admin
+// approves or merges a pharmacy's request). Existing listings are carried
+// forward by their real `listingId` — bare `{catalogId}` stubs would read as
+// brand-new listings now that more than one can share a `catalogId`, which
+// would collapse a distributor's existing multi-brand compositions down to
+// one each on every subsequent approve/merge.
 export async function addPharmacyCatalogItem(pharmacyId: string, item: StockItemInput) {
   const current = await getPharmacySelection(pharmacyId);
-  const keepers: StockItemInput[] = [...current.values()].map((p) => ({ catalogId: p.catalogId }));
-  return setPharmacySelection(pharmacyId, [...keepers.filter((k) => k.catalogId !== item.catalogId), item]);
+  const keepers: StockItemInput[] = [...current.values()].flat().map((p) => ({ catalogId: p.catalogId, listingId: p.listingId }));
+  return setPharmacySelection(pharmacyId, [...keepers, item]);
 }
 
 // The patient-facing medicine list: one row per COMPOSITION (brands differ per

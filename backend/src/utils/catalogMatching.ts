@@ -14,6 +14,7 @@ export interface CatalogRef {
   id: string;
   name: string;
   strength: string | null;
+  form?: string | null;
   key: string;
 }
 
@@ -46,12 +47,29 @@ export function matchRowsToCatalog(
 ): MatchResult[] {
   const byKey = new Map(catalog.map((c) => [c.key, c]));
   const prepared = catalog.map((c) => ({ c, tokens: tokens(c.key), strength: strengthOf(c.key) }));
+  // Stock files usually don't say the form. A catalogue entry's own key
+  // already bakes its form in, so an exact match on the full key only works
+  // when the row happens to mention form too — this secondary index lets a
+  // form-less row still match by name+strength alone, but only when that's
+  // unambiguous (the catalogue has just one form of it); a row that does name
+  // a form still goes through the (stricter) full-key path above.
+  const byNameStrength = new Map<string, CatalogRef[]>();
+  for (const c of catalog) {
+    const ns = medicineKey(c.name, c.strength);
+    const arr = byNameStrength.get(ns) ?? [];
+    arr.push(c);
+    byNameStrength.set(ns, arr);
+  }
 
   return rows.map((row) => {
-    const key = medicineKey(row.name ?? "", row.strength);
+    const key = medicineKey(row.name ?? "", row.strength, row.form);
     if (!key) return { row, match: "none" as const };
     const exact = byKey.get(key);
     if (exact) return { row, match: "exact" as const, catalogId: exact.id };
+    if (!row.form) {
+      const nsCandidates = byNameStrength.get(medicineKey(row.name ?? "", row.strength)) ?? [];
+      if (nsCandidates.length === 1) return { row, match: "fuzzy" as const, catalogId: nsCandidates[0].id };
+    }
 
     // A brand the pharmacy sells under: map it to its composition. Only when
     // it names exactly one composition (a combination brand is ambiguous) and
@@ -61,7 +79,7 @@ export function matchRowsToCatalog(
       const generics = brandPart ? genericsOf(brandPart) : [];
       const strengthKey = strengthOf(key);
       if (generics.length === 1) {
-        const viaBrand = byKey.get(medicineKey(generics[0], strengthKey ?? undefined));
+        const viaBrand = byKey.get(medicineKey(generics[0], strengthKey ?? undefined, row.form));
         if (viaBrand && strengthKey) return { row, match: "exact" as const, catalogId: viaBrand.id };
         if (!strengthKey) {
           // No strength in the file: only safe when the catalogue has a single strength of it.

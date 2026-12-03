@@ -133,3 +133,13 @@ test("medicineKey ignores case, spacing and punctuation but respects strength", 
   assert.notEqual(medicineKey("Paracetamol", "500mg"), medicineKey("Paracetamol", "650mg"));
   assert.equal(medicineKey("Amoxicillin 250mg", "250mg"), medicineKey("amoxicillin", "250mg"));
 });
+
+test("medicineKey respects form when given, and stays backward-compatible when it's omitted", () => {
+  assert.notEqual(
+    medicineKey("Paracetamol", "500mg", "Tablet"),
+    medicineKey("Paracetamol", "500mg", "Sustained-Release Tablet"),
+    "two forms of the same composition+strength are different catalogue items"
+  );
+  assert.equal(medicineKey("Paracetamol", "500mg"), medicineKey("Paracetamol", "500mg", undefined));
+  assert.equal(medicineKey("Paracetamol", "500mg", "Tablet"), medicineKey("PARACETAMOL", "500 MG", "tablet"));
+});

@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from "uuid";
+import { randomBytes } from "crypto";
 import { medicineKey } from "./pharmacyRouting";
 import { genericsForBrand } from "./medicineBrands";
 
@@ -31,7 +32,13 @@ export interface CatalogMedicine {
   updatedAt: string;
 }
 
-export const linkedProductId = (pharmacyId: string, catalogId: string) => `${pharmacyId}_cat_${catalogId}`;
+// A distributor's own listing of a composition (brand + price) can be
+// identified on its own, since one composition can now carry several brands
+// from the same distributor — the id folds in a short random `listingId` so a
+// second brand never overwrites the first.
+export const linkedProductId = (pharmacyId: string, catalogId: string, listingId: string) =>
+  `${pharmacyId}_cat_${catalogId}_${listingId}`;
+export const newListingId = () => randomBytes(4).toString("hex");
 
 export function buildCatalogMedicine(input: any, existing?: CatalogMedicine): CatalogMedicine {
   const str = (v: any) => (typeof v === "string" && v.trim() ? v.trim() : null);
@@ -42,11 +49,12 @@ export function buildCatalogMedicine(input: any, existing?: CatalogMedicine): Ca
     ? input.requiresPrescription === true || input.requiresPrescription === "true"
     : existing?.requiresPrescription ?? false;
   const pick = (k: keyof CatalogMedicine) => (input[k] !== undefined ? str(input[k]) : (existing?.[k] as any) ?? null);
+  const form = pick("form");
   return {
     id: existing?.id ?? uuidv4(),
     name,
     strength,
-    form: pick("form"),
+    form,
     category: str(input.category) ?? existing?.category ?? (rx ? "Prescription" : "General"),
     description: pick("description"),
     requiresPrescription: rx,
@@ -56,7 +64,9 @@ export function buildCatalogMedicine(input: any, existing?: CatalogMedicine): Ca
     sideEffects: pick("sideEffects"),
     howToUse: pick("howToUse"),
     status: input.status === "retired" ? "retired" : existing?.status ?? "active",
-    key: medicineKey(name, strength),
+    // `form` is part of the identity: a tablet and a sustained-release tablet
+    // of the same composition+strength are different catalogue items.
+    key: medicineKey(name, strength, form),
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
   };
@@ -71,6 +81,11 @@ export function validateCatalogMedicine(m: CatalogMedicine): string | null {
 
 export interface StockItemInput {
   catalogId: string;
+  /** Which of this pharmacy's (possibly several) listings of this composition
+   *  this is. Omitted = a new listing; given = update that specific one.
+   *  Several items may share a `catalogId` as long as each has its own
+   *  `listingId` (or none at all, for more than one new listing at once). */
+  listingId?: string | null;
   /** The brand this pharmacy sells it under. Empty = sold under the composition name. */
   brandName?: string | null;
   manufacturer?: string | null;
@@ -82,6 +97,8 @@ export interface StockItemInput {
 }
 
 export class SelectionError extends Error {
+  // `catalogIds` names the offending rows — a `listingId` for an existing
+  // listing, or (since it has none yet) the bare `catalogId` for a new one.
   constructor(message: string, public code: "PRICE_REQUIRED" | "INVALID_PRICE" | "INVALID_ITEM", public catalogIds: string[] = []) {
     super(message);
   }
@@ -118,7 +135,8 @@ export function packsNeeded(totalUnits: number | undefined | null, packSize: unk
   return Math.max(1, Math.ceil(totalUnits / size));
 }
 
-/** The product row for one ticked composition. Pure — easy to test. */
+/** The product row for one of a pharmacy's (possibly several) listings of a
+ *  composition. Pure — easy to test. */
 export function buildLinkedProduct(args: {
   pharmacyId: string;
   cat: CatalogMedicine;
@@ -130,9 +148,11 @@ export function buildLinkedProduct(args: {
   const { pharmacyId, cat, prev, item, live, now } = args;
   const price = parsePrice(item.price);
   const brandName = item.brandName !== undefined ? clean(item.brandName) : prev?.brandName ?? null;
+  const listingId = prev?.listingId ?? item.listingId ?? newListingId();
   return {
-    id: linkedProductId(pharmacyId, cat.id),
+    id: linkedProductId(pharmacyId, cat.id, listingId),
     pharmacyId,
+    listingId,
     batchNumber: null,
     expiryDate: null,
     imageUrl: null,
@@ -148,6 +168,7 @@ export function buildLinkedProduct(args: {
     // Composition details come from the catalogue…
     catalogId: cat.id,
     strength: cat.strength,
+    form: cat.form,
     category: cat.category,
     description: cat.description,
     genericName: cat.name,
@@ -157,7 +178,7 @@ export function buildLinkedProduct(args: {
     benefits: cat.benefits,
     sideEffects: cat.sideEffects,
     howToUse: cat.howToUse,
-    // …the brand and price are this pharmacy's own.
+    // …the brand and price are this pharmacy's own, one listing at a time.
     brandName,
     name: brandName ?? cat.name,
     manufacturer: item.manufacturer !== undefined ? clean(item.manufacturer) : prev?.manufacturer ?? null,
@@ -170,26 +191,33 @@ export function buildLinkedProduct(args: {
   };
 }
 
-/** Checks a selection before anything is written. Pure. */
+/** Checks a selection before anything is written. Pure. Several items may
+ *  share a `catalogId` now (several brand listings of the same composition) —
+ *  they're keyed by `listingId` instead when one is given, so a second new
+ *  listing (no `listingId` yet) never collides with or overwrites another. */
 export function planSelection(
   items: StockItemInput[],
   catalogById: Map<string, CatalogMedicine>,
-  existingByCatalog: Map<string, any>
+  existingByListingId: Map<string, any>
 ) {
-  const byId = new Map<string, StockItemInput>();
-  for (const it of items) if (it && typeof it.catalogId === "string") byId.set(it.catalogId, it);
-  const unknown = [...byId.keys()].filter((id) => !catalogById.has(id));
+  const byKey = new Map<string, StockItemInput>();
+  items.forEach((it, idx) => {
+    if (!it || typeof it.catalogId !== "string") return;
+    byKey.set(it.listingId ? `id:${it.listingId}` : `new:${idx}`, it);
+  });
+  const unknown = [...byKey.values()].filter((it) => !catalogById.has(it.catalogId)).map((it) => it.listingId ?? it.catalogId);
   const missingPrice: string[] = [];
   const invalidPrice: string[] = [];
   const invalidPack: string[] = [];
-  for (const [id, it] of byId) {
-    if (it.numberOfTablets !== undefined && it.numberOfTablets !== null && it.numberOfTablets !== "" && packSizeOf(it.numberOfTablets) === null) invalidPack.push(id);
-    if (!catalogById.has(id)) continue;
+  for (const it of byKey.values()) {
+    const ref = it.listingId ?? it.catalogId;
+    if (it.numberOfTablets !== undefined && it.numberOfTablets !== null && it.numberOfTablets !== "" && packSizeOf(it.numberOfTablets) === null) invalidPack.push(ref);
+    if (!catalogById.has(it.catalogId)) continue;
     const price = parsePrice(it.price);
-    if (Number.isNaN(price)) invalidPrice.push(id);
-    else if (price === null && !(existingByCatalog.get(id)?.price >= 0)) missingPrice.push(id);
+    if (Number.isNaN(price)) invalidPrice.push(ref);
+    else if (price === null && !(it.listingId && existingByListingId.get(it.listingId)?.price >= 0)) missingPrice.push(ref);
   }
-  return { wanted: [...byId.values()].filter((i) => catalogById.has(i.catalogId)), unknown, missingPrice, invalidPrice, invalidPack };
+  return { wanted: [...byKey.values()].filter((i) => catalogById.has(i.catalogId)), unknown, missingPrice, invalidPrice, invalidPack };
 }
 
 const STRENGTH_IN_NAME = /\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu|%)/i;
@@ -197,7 +225,7 @@ const STRENGTH_IN_NAME = /\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu|%)/i;
 /** Catalogue keys a pharmacy product might correspond to, most specific first:
  *  its generic name, the composition a known brand maps to (exactly one), then
  *  its own name. Strength must agree, so the wrong dose is never matched. Pure. */
-export function catalogKeyCandidates(product: { name?: string | null; genericName?: string | null; brandName?: string | null; strength?: string | null }): string[] {
+export function catalogKeyCandidates(product: { name?: string | null; genericName?: string | null; brandName?: string | null; strength?: string | null; form?: string | null }): string[] {
   const strength = product.strength ?? (String(product.name ?? "").match(STRENGTH_IN_NAME)?.[0] ?? null);
   const strip = (t: string) => t.replace(new RegExp(STRENGTH_IN_NAME.source, "gi"), " ").replace(/\s+/g, " ").trim();
   const names: string[] = [];
@@ -207,9 +235,12 @@ export function catalogKeyCandidates(product: { name?: string | null; genericNam
   const viaBrand = own ? genericsForBrand(own) : [];
   if (viaBrand.length === 1) names.push(viaBrand[0]);
   if (own) names.push(own);
+  // Legacy products don't reliably carry a `form` — when they do, include it
+  // for a tighter match; when they don't, fall back to name+strength (same as
+  // before) rather than fail to match at all.
   const keys: string[] = [];
   for (const n of names) {
-    const k = medicineKey(n, strength);
+    const k = medicineKey(n, strength, product.form);
     if (k && !keys.includes(k)) keys.push(k);
   }
   return keys;

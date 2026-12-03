@@ -132,9 +132,12 @@ async function main() {
     const [name, strength, form, category, rx, price] = MEDICINES[i];
     const med = buildCatalogMedicine({ name, strength: strength || null, form, category, requiresPrescription: rx });
     med.id = `demo-med-${String(i + 1).padStart(3, "0")}`; // fixed id keeps re-runs idempotent
+    // One listing per pharmacy per demo medicine — "demo" is a fixed, stable
+    // listingId (not a generated one) so reset/re-apply stays idempotent.
+    const DEMO_LISTING_ID = "demo";
     if (RESET) {
       await catalogMedicinesContainer.item(med.id, med.id).delete().catch(() => {});
-      for (const ph of PHARMACIES) await pharmacyProductsContainer.item(linkedProductId(ph.id, med.id), ph.id).delete().catch(() => {});
+      for (const ph of PHARMACIES) await pharmacyProductsContainer.item(linkedProductId(ph.id, med.id, DEMO_LISTING_ID), ph.id).delete().catch(() => {});
       continue;
     }
     if (APPLY) await catalogMedicinesContainer.items.upsert({ ...med, isDemo: true });
@@ -144,8 +147,8 @@ async function main() {
       const label = `${name}${strength ? " " + strength : ""}`;
       const brand = BRANDS[label]?.[pharmacyId] ?? null;
       await pharmacyProductsContainer.items.upsert({
-        id: linkedProductId(pharmacyId, med.id), pharmacyId, catalogId: med.id, name: brand ?? med.name, brandName: brand,
-        strength: med.strength, category: med.category, description: null, genericName: med.name, brandNames: [],
+        id: linkedProductId(pharmacyId, med.id, DEMO_LISTING_ID), pharmacyId, listingId: DEMO_LISTING_ID, catalogId: med.id, name: brand ?? med.name, brandName: brand,
+        strength: med.strength, form: med.form, category: med.category, description: null, genericName: med.name, brandNames: [],
         manufacturer: null, numberOfTablets: packFor(pharmacyId, form),
         price: priceFor(pharmacyId, price), requiresPrescription: med.requiresPrescription, imageUrl: null, productSummary: null,
         recommendedFor: null, benefits: null, sideEffects: null, howToUse: null, batchNumber: null, expiryDate: null,

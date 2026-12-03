@@ -26,8 +26,8 @@ const fail = (res: Response, err: unknown, label: string) => {
 
 // What the requesting pharmacy sells the medicine as, and at what price. The
 // brand is the name it asked for unless that is just the composition itself.
-function stockItemFromRequest(request: any, cat: { id: string; name: string; strength: string | null }) {
-  const sameAsComposition = medicineKey(request.name, request.strength) === medicineKey(cat.name, cat.strength);
+function stockItemFromRequest(request: any, cat: { id: string; name: string; strength: string | null; form?: string | null }) {
+  const sameAsComposition = medicineKey(request.name, request.strength, request.form) === medicineKey(cat.name, cat.strength, cat.form);
   return {
     catalogId: cat.id,
     brandName: sameAsComposition ? null : request.name,

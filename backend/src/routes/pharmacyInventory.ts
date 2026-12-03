@@ -28,33 +28,41 @@ const fail = (res: Response, err: unknown, label: string) => {
 };
 
 // GET /api/pharmacy/inventory/catalogue — the whole central list (compositions,
-// no brands) with this pharmacy's ticks. For a ticked composition the pharmacy's
-// own brand and price are returned.
+// no brands) with this pharmacy's own listings of each. A composition can now
+// have more than one listing (several brands/prices from this same pharmacy).
 router.get("/catalogue", async (req: SessionRequest, res: Response) => {
   try {
     const pharmacyId = req.session!.getUserId();
     const [catalog, selection] = await Promise.all([listCatalog(), getPharmacySelection(pharmacyId)]);
     res.json({
       medicines: catalog.map((m) => {
-        const mine = selection.get(m.id);
+        const mine = selection.get(m.id) ?? [];
         return {
           id: m.id, name: m.name, strength: m.strength, form: m.form, category: m.category,
-          requiresPrescription: m.requiresPrescription, selected: !!mine,
-          brandName: mine?.brandName ?? null, manufacturer: mine?.manufacturer ?? null,
-          numberOfTablets: mine?.numberOfTablets ?? null,
-          price: typeof mine?.price === "number" ? mine.price : null,
+          requiresPrescription: m.requiresPrescription, selected: mine.length > 0,
+          listings: mine.map((p) => ({
+            listingId: p.listingId ?? null,
+            brandName: p.brandName ?? null,
+            manufacturer: p.manufacturer ?? null,
+            numberOfTablets: p.numberOfTablets ?? null,
+            price: typeof p.price === "number" ? p.price : null,
+            inStock: p.inStock !== false,
+          })),
         };
       }),
     });
   } catch (err) { fail(res, err, "Inventory catalogue error:"); }
 });
 
-// PUT /api/pharmacy/inventory/selection — body { items: [{ catalogId, brandName?, price, manufacturer?, numberOfTablets? }] }.
+// PUT /api/pharmacy/inventory/selection — body { items: [{ catalogId, listingId?, brandName?, price, manufacturer?, numberOfTablets? }] }.
 // `numberOfTablets` is the pack size ("10 Tablets" or 10); prescriptions are converted into whole packs from it.
-// The list is the complete set of ticked medicines. Each one needs the
-// pharmacy's own price (brand is optional: empty means sold under the
+// The list is the complete set of listings: several items may share a
+// `catalogId` now (several brand listings of one composition) — one without a
+// `listingId` is a new listing, one with it updates that specific row, and any
+// existing listing whose `listingId` isn't sent is removed. Each listing needs
+// the pharmacy's own price (brand is optional: empty means sold under the
 // composition name). Nothing is saved if any price is missing -> 400 PRICE_REQUIRED
-// with the offending `catalogIds`.
+// with the offending rows (by `listingId`, or by `catalogId` for a new, unsaved one).
 router.put("/selection", async (req: SessionRequest, res: Response) => {
   try {
     const items = req.body?.items;

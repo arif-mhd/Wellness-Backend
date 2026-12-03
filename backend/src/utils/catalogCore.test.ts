@@ -17,7 +17,7 @@ test("a catalogue entry is a composition: no brand or price is needed or stored"
   assert.equal(validateCatalogMedicine(para), null);
   assert.equal((para as any).price, undefined);
   assert.equal((para as any).brandNames, undefined);
-  assert.equal(para.key, "paracetamol 500mg");
+  assert.equal(para.key, "paracetamol 500mg tablet", "form is part of the key — a different form is a different catalogue item");
   assert.equal(para.category, "General");
   assert.equal(amox.category, "Prescription");
   assert.match(validateCatalogMedicine(buildCatalogMedicine({ name: "  " })) ?? "", /composition/);
@@ -35,14 +35,23 @@ test("parsePrice treats null and blank as 'no price', never zero", () => {
 
 test("a pharmacy's own brand and price go on its product; composition details come from the catalogue", () => {
   const doc = buildLinkedProduct({ pharmacyId: "ph1", cat: para, item: { catalogId: para.id, brandName: " Panadol ", price: "9.5", manufacturer: "GSK" }, live: true, now: "T" });
-  assert.equal(doc.id, linkedProductId("ph1", para.id));
+  assert.equal(doc.id, linkedProductId("ph1", para.id, doc.listingId));
+  assert.ok(doc.listingId, "a listing gets its own id, generated when none was given");
   assert.equal(doc.name, "Panadol");
   assert.equal(doc.brandName, "Panadol");
   assert.equal(doc.genericName, "Paracetamol");
   assert.equal(doc.strength, "500mg");
+  assert.equal(doc.form, "Tablet");
   assert.equal(doc.price, 9.5);
   assert.equal(doc.status, "approved");
   assert.equal(doc.requiresPrescription, false);
+});
+
+test("two listings of the same composition from the same pharmacy get distinct ids", () => {
+  const a = buildLinkedProduct({ pharmacyId: "ph1", cat: para, item: { catalogId: para.id, brandName: "Panadol", price: 9.5 }, live: true, now: "T" });
+  const b = buildLinkedProduct({ pharmacyId: "ph1", cat: para, item: { catalogId: para.id, brandName: "Adol", price: 8 }, live: true, now: "T" });
+  assert.notEqual(a.id, b.id);
+  assert.notEqual(a.listingId, b.listingId);
 });
 
 test("no brand means it is sold under the composition name", () => {
@@ -76,15 +85,38 @@ test("the admin renaming the composition never overwrites a pharmacy's brand or 
 
 test("a selection is rejected before anything is saved when a new item has no price", () => {
   const byId = new Map([[para.id, para], [amox.id, amox]]);
-  const existing = new Map([[para.id, { catalogId: para.id, price: 8 }]]);
+  // Keyed by listingId now — an item referencing "lst1" is an existing,
+  // already-priced listing; one with no listingId at all is a brand-new one.
+  const existing = new Map([["lst1", { listingId: "lst1", catalogId: para.id, price: 8 }]]);
   const plan = planSelection(
-    [{ catalogId: para.id }, { catalogId: amox.id }, { catalogId: "ghost", price: 3 }],
+    [{ catalogId: para.id, listingId: "lst1" }, { catalogId: amox.id }, { catalogId: "ghost", price: 3 }],
     byId,
     existing
   );
-  assert.deepEqual(plan.missingPrice, [amox.id], "already-priced items may omit the price; new ones may not");
+  assert.deepEqual(plan.missingPrice, [amox.id], "an existing, already-priced listing may omit the price; a new one may not");
   assert.deepEqual(plan.unknown, ["ghost"]);
   assert.deepEqual(plan.wanted.map((i) => i.catalogId), [para.id, amox.id]);
+});
+
+test("two new listings of the same composition are both kept, not deduped", () => {
+  const byId = new Map([[para.id, para]]);
+  const plan = planSelection(
+    [{ catalogId: para.id, brandName: "Panadol", price: 9.5 }, { catalogId: para.id, brandName: "Adol", price: 8 }],
+    byId,
+    new Map()
+  );
+  assert.equal(plan.wanted.length, 2, "same catalogId, two distinct new listings — neither overwrites the other");
+  assert.deepEqual(plan.missingPrice, []);
+});
+
+test("a listing not referenced by its listingId is dropped from the kept set (the caller deletes it)", () => {
+  const byId = new Map([[para.id, para]]);
+  const existing = new Map([
+    ["lst1", { listingId: "lst1", catalogId: para.id, price: 8 }],
+    ["lst2", { listingId: "lst2", catalogId: para.id, price: 9 }],
+  ]);
+  const plan = planSelection([{ catalogId: para.id, listingId: "lst1" }], byId, existing);
+  assert.deepEqual(plan.wanted.map((i) => i.listingId), ["lst1"], "lst2 wasn't sent back, so it's not in the kept set");
 });
 
 test("invalid prices are reported, and a zero price is allowed", () => {

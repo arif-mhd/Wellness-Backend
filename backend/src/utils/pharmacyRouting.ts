@@ -130,7 +130,11 @@ function round1(n: number): number {
 // Matching key for linking a pharmacy's own medicine rows to a catalogue item.
 // Deliberately forgiving about case, spacing and punctuation, but strict about
 // strength — "Paracetamol 500mg" and "Paracetamol 650mg" are different items.
-export function medicineKey(name: string, strength?: string | null): string {
+// `form` is optional (callers that can't reliably supply it, e.g. fuzzy legacy-
+// product matching, just omit it) but when given it's part of the identity too
+// — a tablet and a sustained-release tablet of the same composition+strength
+// are different catalogue items, not duplicates.
+export function medicineKey(name: string, strength?: string | null, form?: string | null): string {
   const clean = (s: string) =>
     s
       .toLowerCase()
@@ -140,6 +144,9 @@ export function medicineKey(name: string, strength?: string | null): string {
       .replace(/\s+/g, " ");
   const n = clean(name);
   const s = strength ? clean(strength) : "";
-  // Don't double up when the strength is already part of the name.
-  return s && !n.includes(s) ? `${n} ${s}` : n;
+  // Don't double up when the strength (or form) is already part of the name.
+  let key = s && !n.includes(s) ? `${n} ${s}` : n;
+  const f = form ? clean(form) : "";
+  if (f && !key.includes(f)) key = `${key} ${f}`;
+  return key;
 }
