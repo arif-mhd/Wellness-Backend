@@ -14,9 +14,13 @@ export interface Medicine {
   timing: string;
   frequency: string;
   instructions: string;
-  /** The catalogue composition the doctor picked ("Paracetamol 500mg"). The patient's order is
-   *  fulfilled by whichever nearby pharmacy stocks it — no pharmacy or brand is chosen here. */
+  /** The catalogue composition the doctor picked ("Paracetamol 500mg"). */
   catalogId?: string;
+  /** The specific distributor listing (brand + price) the doctor picked for this composition,
+   *  when more than one exists — the order goes straight to whoever listed it. Left unset when
+   *  the composition has no listings yet, or the doctor didn't pick one; the patient's order then
+   *  falls back to whichever nearby pharmacy stocks it, same as before. */
+  listingId?: string;
   /** Older prescriptions only: a specific pharmacy product. New prescriptions use catalogId. */
   productId?: string;
   manufacturer?: string;
@@ -54,6 +58,13 @@ interface CatalogueProduct {
   source?: "catalogue" | "external";
 }
 
+interface CatalogueListing {
+  listingId: string;
+  brandName: string | null;
+  price: number | null;
+  packSize: string | null;
+}
+
 interface AddMedicinesProps {
   medicines: Medicine[];
   onChange: (medicines: Medicine[]) => void;
@@ -83,6 +94,12 @@ export default function AddMedicines({ medicines, onChange, currentDoctorId, cli
   const [searching, setSearching] = useState(false);
   const [showResults, setShowResults] = useState(false);
   const searchDebounce = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // A composition can have more than one distributor's brand/price listing —
+  // fetched once the doctor picks the composition, so they can choose exactly
+  // which one the order should go to instead of leaving it to auto-routing.
+  const [listings, setListings] = useState<CatalogueListing[]>([]);
+  const [selectedListingId, setSelectedListingId] = useState<string | undefined>(undefined);
 
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
@@ -153,23 +170,45 @@ export default function AddMedicines({ medicines, onChange, currentDoctorId, cli
     setQuantityTouched(false);
     setSearchResults([]);
     setShowResults(false);
+    setListings([]);
+    setSelectedListingId(undefined);
   };
 
   const handleDelete = (id: string) => {
     onChange(medicines.filter((med) => med.id !== id));
   };
 
-  const handlePickProduct = (p: CatalogueProduct) => {
+  const handlePickProduct = async (p: CatalogueProduct) => {
     setSelectedProduct(p);
     // The prescription reads e.g. "Paracetamol 500mg" — the strength is part of what is prescribed.
     setMedName(`${p.name}${p.strength ? ` ${p.strength}` : ""}`.trim());
     setShowResults(false);
+    setListings([]);
+    setSelectedListingId(undefined);
+    if (p.source !== "catalogue") return;
+    try {
+      const res = await fetch(
+        `${API_URL}/api/pharmacy/central-catalogue/${p.id}`,
+        process.env.NEXT_PUBLIC_ORG_SLUG ? { headers: { "X-Org-Slug": process.env.NEXT_PUBLIC_ORG_SLUG } } : undefined
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const ls: CatalogueListing[] = data.listings ?? [];
+        setListings(ls);
+        // Default to the cheapest (the list is already sorted that way) —
+        // the doctor can still pick a different one below.
+        setSelectedListingId(ls[0]?.listingId);
+      }
+    } catch {
+      // ignore — prescribing still works by composition alone
+    }
   };
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
     if (!medName.trim()) return;
 
+    const isCatalogue = selectedProduct?.source === "catalogue";
     const newMed: Medicine = {
       id: `${Date.now()}`,
       name: medName.trim(),
@@ -177,7 +216,8 @@ export default function AddMedicines({ medicines, onChange, currentDoctorId, cli
       timing,
       frequency,
       instructions: instructions.trim() || "Take as directed",
-      catalogId: selectedProduct?.source === "catalogue" ? selectedProduct.id : undefined,
+      catalogId: isCatalogue ? selectedProduct!.id : undefined,
+      listingId: isCatalogue ? selectedListingId : undefined,
       durationDays: durationDays.trim() ? parseInt(durationDays, 10) : undefined,
       quantity: quantity.trim() ? parseInt(quantity, 10) : undefined,
     };
@@ -258,8 +298,27 @@ export default function AddMedicines({ medicines, onChange, currentDoctorId, cli
                 )}
                 {!customMode && !selectedProduct && (
                   <p className="text-[10px] text-[#838B95] font-medium italic">
-                    Prescribe by composition — the patient's nearest pharmacy supplies it
+                    Prescribe by composition — pick a brand once it's selected, or leave it to the nearest pharmacy
                   </p>
+                )}
+
+                {selectedProduct && listings.length > 0 && (
+                  <div className="flex flex-col gap-1 mt-1">
+                    <label className="text-[10px] font-semibold text-[#676E76]">Brand (optional)</label>
+                    {listings.map((l) => (
+                      <button
+                        key={l.listingId}
+                        type="button"
+                        onClick={() => setSelectedListingId(l.listingId)}
+                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg border text-left transition-colors ${
+                          selectedListingId === l.listingId ? "border-[#5476FC] bg-[#F5F7FF]" : "border-[#EBEEF5] hover:bg-[#F5F6FA]"
+                        }`}
+                      >
+                        <span className="text-[11px] font-semibold text-[#383F45]">{l.brandName || selectedProduct.name}</span>
+                        {l.price != null && <span className="text-[10px] text-[#676E76]">AED {l.price}</span>}
+                      </button>
+                    ))}
+                  </div>
                 )}
 
                 {!customMode && showResults && medName.trim() && (

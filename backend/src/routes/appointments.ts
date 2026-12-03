@@ -1925,10 +1925,10 @@ router.get("/:id/emr", requireRole("doctor"), async (req: SessionRequest, res: R
 });
 
 // The prescribed medicines a patient can order: those the doctor picked from the
-// catalogue by composition (`catalogId`) and older entries tied to a specific
-// product (`productId`). A freehand/custom-typed entry has no inventory to bill
-// against and is skipped.
-const isOrderableEmrMedicine = (m: any) => !!(m?.catalogId || m?.productId);
+// catalogue by composition (`catalogId`, optionally with a specific `listingId`
+// brand/price) and older entries tied to a specific product (`productId`). A
+// freehand/custom-typed entry has no inventory to bill against and is skipped.
+const isOrderableEmrMedicine = (m: any) => !!(m?.catalogId || m?.listingId || m?.productId);
 
 // ─── POST /api/appointments/:id/order-medicines/preview ─────────────────────
 // What the patient would be charged for the prescribed medicines they have
@@ -1953,7 +1953,7 @@ router.post("/:id/order-medicines/preview", requireRole("patient"), requireFeatu
 
     const plan = await planConsultOrder(
       await resolveOrgId(req),
-      selected.map((m) => ({ id: m.id, name: m.name, catalogId: m.catalogId, productId: m.productId, quantity: m.quantity })),
+      selected.map((m) => ({ id: m.id, name: m.name, catalogId: m.catalogId, listingId: m.listingId, productId: m.productId, quantity: m.quantity })),
       patientLocation
     );
     res.json({
@@ -2024,7 +2024,7 @@ router.post("/:id/order-medicines", requireRole("patient"), requireFeature("phar
       // patient stocks are reported and nothing is ordered.
       const plan = await planConsultOrder(
         orgId,
-        selected.map((m) => ({ id: m.id, name: m.name, catalogId: m.catalogId, productId: m.productId, quantity: m.quantity })),
+        selected.map((m) => ({ id: m.id, name: m.name, catalogId: m.catalogId, listingId: m.listingId, productId: m.productId, quantity: m.quantity })),
         patientLocation
       );
       if (plan.outOfStock.length) {

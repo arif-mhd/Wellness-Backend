@@ -424,6 +424,9 @@ export interface EmrMedicineLine {
   name?: string;
   /** Prescribed by composition: the catalogue entry the doctor picked (preferred). */
   catalogId?: string | null;
+  /** The specific distributor listing (a pharmacyProducts row id) the doctor picked for
+   *  this composition — the order goes straight to whoever listed it, no auto-routing. */
+  listingId?: string | null;
   /** Older prescriptions: the specific product the doctor picked at the clinic's pharmacy. */
   productId?: string | null;
   /** The prescribed total number of units (frequency x duration). */
@@ -456,14 +459,14 @@ export interface ConsultOrderPlan {
 }
 
 /** Turns a prescription into order lines, and is also what the preview shows, so
- *  the amount a patient sees is the amount they are charged. Each medicine is
- *  mapped to its composition (the doctor's pick, or for older prescriptions the
- *  composition of the product they chose) and routed to the nearest pharmacy
- *  that has it, exactly like the shop. Packs are sized from the pack size of the
- *  product actually chosen. A medicine with no composition match keeps the
- *  product the doctor picked, as before. */
+ *  the amount a patient sees is the amount they are charged. A medicine with an
+ *  explicit listingId (the doctor picked a specific brand/price) resolves straight
+ *  to that distributor, same as an older per-product prescription. Everything
+ *  else is mapped to its composition and routed to the nearest pharmacy that has
+ *  it, exactly like the shop, when no explicit listing was chosen. Packs are
+ *  sized from the pack size of the product actually chosen. */
 export async function planConsultOrder(orgId: string, medicines: EmrMedicineLine[], patient: LatLng): Promise<ConsultOrderPlan> {
-  const productIds = [...new Set(medicines.map((m) => m.productId).filter((x): x is string => !!x))];
+  const productIds = [...new Set(medicines.flatMap((m) => [m.productId, m.listingId]).filter((x): x is string => !!x))];
   const productById = new Map<string, any>();
   if (productIds.length) {
     const { resources } = await pharmacyProductsContainer.items
@@ -475,6 +478,7 @@ export async function planConsultOrder(orgId: string, medicines: EmrMedicineLine
   const routable: { med: EmrMedicineLine; catalogId: string }[] = [];
   const legacy: EmrMedicineLine[] = [];
   for (const med of medicines) {
+    if (med.listingId) { legacy.push({ ...med, productId: med.listingId }); continue; }
     let catalogId: string | null = med.catalogId ?? null;
     if (!catalogId && med.productId) {
       const product = productById.get(med.productId);
@@ -523,13 +527,13 @@ export async function planConsultOrder(orgId: string, medicines: EmrMedicineLine
     const product = med.productId ? productById.get(med.productId) : null;
     if (!product) {
       outOfStock.push(nameOf(med));
-      details.push({ emrId: med.id, name: nameOf(med), catalogId: null, productId: med.productId ?? null, packs: 0, packSize: null, unitPrice: null, lineTotal: null, available: false });
+      details.push({ emrId: med.id, name: nameOf(med), catalogId: med.catalogId ?? null, productId: med.productId ?? null, packs: 0, packSize: null, unitPrice: null, lineTotal: null, available: false });
       continue;
     }
     const packs = packsNeeded(med.quantity, product.numberOfTablets);
     const unitPrice = typeof product.price === "number" ? product.price : null;
     details.push({
-      emrId: med.id, name: product.name ?? nameOf(med), catalogId: null, productId: product.id, packs,
+      emrId: med.id, name: product.name ?? nameOf(med), catalogId: med.catalogId ?? null, productId: product.id, packs,
       packSize: product.numberOfTablets ?? null, unitPrice, lineTotal: unitPrice !== null ? unitPrice * packs : null, available: true,
     });
     lines.push({ medicine_id: product.id, quantity: packs });
