@@ -9,8 +9,6 @@ import { SessionRequest } from "supertokens-node/framework/express";
 import { logActivity } from "../utils/activityLogger";
 import { validateOrderItems, computeAggregateOrderStatus } from "../utils/pharmacyOrders";
 import { resolveOrgId } from "../utils/orgScope";
-import { routeForPatient } from "../services/centralCatalogue";
-import { parseLocation } from "./centralCatalogue";
 import { resolveCurrencyForOrgId, formatCurrencyText } from "../utils/currency";
 
 const router = Router();
@@ -47,41 +45,14 @@ router.post("/orders", requireRole("patient"), requireFeature("pharmacy"), async
       }
     }
 
-    // Items picked from the central catalogue carry a catalog_id instead of a
-    // product id: route each to the nearest pharmacy that has it in stock
-    // (widening the search step by step) and turn them into ordinary pharmacy
-    // product lines. Anything no pharmacy in range stocks is reported back as
-    // out of stock and nothing is ordered.
+    // Every item already names the specific distributor listing it was
+    // chosen as (the patient picked a brand/price up front, whether from the
+    // central catalogue or a legacy per-product listing) — no location or
+    // routing-by-composition needed here any more.
     const orgId = await resolveOrgId(req);
-    let orderLines = items;
-    if (items.some((i: any) => i?.catalog_id)) {
-      // A cart can mix catalogue items (routed below) with legacy per-product
-      // items (e.g. added from the chat or a consultation) — those keep their
-      // own product id and pharmacy and pass through untouched.
-      const catalogItems = items.filter((i: any) => i?.catalog_id);
-      const legacyItems = items.filter((i: any) => !i?.catalog_id);
-      const patientLocation = parseLocation(req.body);
-      if (!patientLocation) {
-        res.status(400).json({ error: "A delivery location is required to find a nearby pharmacy.", code: "LOCATION_REQUIRED" });
-        return;
-      }
-      if (items.some((i: any) => !(i?.quantity > 0))) {
-        res.status(400).json({ error: "Every item needs a positive quantity." });
-        return;
-      }
-      const routed = await routeForPatient(orgId, catalogItems.map((i: any) => ({ catalogId: i.catalog_id, quantity: i.quantity })), patientLocation);
-      if (routed.outOfStock.length) {
-        res.status(409).json({ error: "Some items are out of stock near you.", code: "OUT_OF_STOCK", outOfStock: routed.outOfStock });
-        return;
-      }
-      orderLines = [
-        ...routed.packages.flatMap((p) => p.lines.map((l) => ({ medicine_id: l.productId, quantity: l.quantity }))),
-        ...legacyItems,
-      ];
-    }
 
     // Validate each item and calculate total
-    const validation = await validateOrderItems(orderLines, orgId);
+    const validation = await validateOrderItems(items, orgId);
     if (!validation.ok) {
       res.status(400).json({ error: validation.error });
       return;
