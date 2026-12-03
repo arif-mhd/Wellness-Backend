@@ -60,7 +60,7 @@ export default function LoginPage() {
           router.replace("/auth/pending");
         } else {
           try { await signOut(); } catch { /* ignore */ }
-          setError("This account is not a pharmacy or lab account. Please use the correct portal.");
+          setError("This account is not a distributor or lab account. Please use the correct portal.");
         }
       } else if (result.status === "WRONG_CREDENTIALS_ERROR") {
         setError("Invalid email or password.");
@@ -88,7 +88,7 @@ export default function LoginPage() {
             <div className="absolute inset-0 bg-indigo-900/5 group-hover:bg-indigo-900/0 transition-colors duration-500 z-10" />
             <Image
               src={pharmacyPortalImg}
-              alt="Pharmacy Central"
+              alt="Distributor Central"
               fill
               priority
               className="object-cover transform group-hover:scale-[1.02] transition-transform duration-[2000ms] ease-out"

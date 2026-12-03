@@ -25,7 +25,7 @@ export default function PendingPage() {
     })();
   }, [router]);
 
-  const businessLabel = isLab ? "lab" : "pharmacy";
+  const businessLabel = isLab ? "lab" : "distributor";
 
   async function handleSignOut() {
     try { await signOut(); } catch { /* expired */ }

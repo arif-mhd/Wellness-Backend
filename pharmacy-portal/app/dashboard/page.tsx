@@ -234,12 +234,12 @@ export default function DashboardPage() {
           <h1 className="text-[#383F45] font-normal text-[32px] leading-none tracking-[-0.64px]">
             {isLab
               ? (lab?.director?.split(" ")[0] ?? (dataLoaded ? "Lab Admin" : "—"))
-              : (pharmacy?.ownerName?.split(" ")[0] ?? (dataLoaded ? "Pharmacy Admin" : "—"))}
+              : (pharmacy?.ownerName?.split(" ")[0] ?? (dataLoaded ? "Distributor Admin" : "—"))}
           </h1>
         </div>
         <div className="flex flex-col gap-1 text-right">
           <span className="text-[#707070] text-xs font-semibold tracking-[-0.24px] font-sans">
-            {isLab ? "Lab Status" : "Pharmacy Status"}
+            {isLab ? "Lab Status" : "Distributor Status"}
           </span>
           <span className="text-[#383F45] font-normal text-[20px] leading-none tracking-[-0.4px]">
             {isLab ? (lab?.name ?? "—") : (pharmacy?.pharmacyName ?? "—")}

@@ -116,7 +116,7 @@ export default function Sidebar() {
   const branding = useBranding();
   const { role } = useAccountRole();
   const isLab = role === "lab";
-  const [pharmacyName, setPharmacyName] = useState("Wellness Pharmacy");
+  const [pharmacyName, setPharmacyName] = useState("Wellness Distributor");
   const [ownerName, setOwnerName] = useState("Admin");
 
   const NAV_ITEMS = isLab ? NAV_ITEMS_LAB : NAV_ITEMS_PHARMACY;
@@ -141,7 +141,7 @@ export default function Sidebar() {
           if (res.ok) {
             const data = await res.json();
             if (data.pharmacy) {
-              setPharmacyName(data.pharmacy.pharmacyName ?? "Wellness Pharmacy");
+              setPharmacyName(data.pharmacy.pharmacyName ?? "Wellness Distributor");
               setOwnerName(data.pharmacy.ownerName ?? "Admin");
             }
           }

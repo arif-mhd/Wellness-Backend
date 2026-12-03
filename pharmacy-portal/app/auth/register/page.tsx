@@ -26,7 +26,7 @@ export default function RegisterPage() {
 
   // Account type — chosen at the top of Step 1, drives every step after it.
   const [accountType, setAccountType] = useState<AccountType>("pharmacy");
-  const STEPS = ["Account", accountType === "lab" ? "Lab" : "Pharmacy", "Review"];
+  const STEPS = ["Account", accountType === "lab" ? "Lab" : "Distributor", "Review"];
 
   // Step 1 — account credentials
   const [email, setEmail]           = useState("");
@@ -61,9 +61,9 @@ export default function RegisterPage() {
       if (!director || !labName || !labLicense || !contactNumber) return "Director name, lab name, license number and phone are required.";
       return null;
     }
-    if (!ownerName || !pharmacyName || !licenseNumber || !phone) return "Owner name, pharmacy name, license number and phone are required.";
+    if (!ownerName || !pharmacyName || !licenseNumber || !phone) return "Owner name, distributor name, license number and phone are required.";
     // Orders go to the nearest pharmacy, so without a map location nobody is ever routed here.
-    if (!coordinates) return "Choose your pharmacy's map location so nearby patients can find you.";
+    if (!coordinates) return "Choose your distributor's map location so nearby patients can find you.";
     const missingIdentityField = pharmacyIdentityFields.find((f) => f.required && !pharmacyIdentityValues[f.key]);
     if (missingIdentityField) return `${missingIdentityField.label} is required.`;
     return null;
@@ -175,14 +175,14 @@ export default function RegisterPage() {
                           : "bg-[#f3f4fd] text-slate-500 border-transparent hover:bg-slate-100"
                       }`}
                     >
-                      {t === "pharmacy" ? "Pharmacy" : "Lab"}
+                      {t === "pharmacy" ? "Distributor" : "Lab"}
                     </button>
                   ))}
                 </div>
               </div>
 
               {[
-                { label: "Email address", value: email, set: setEmail, type: "email", ph: accountType === "lab" ? "lab@example.com" : "pharmacy@example.com" },
+                { label: "Email address", value: email, set: setEmail, type: "email", ph: accountType === "lab" ? "lab@example.com" : "distributor@example.com" },
                 { label: "Password", value: password, set: setPassword, type: "password", ph: "Min. 8 characters" },
                 { label: "Confirm password", value: confirmPwd, set: setConfirmPwd, type: "password", ph: "Repeat password" },
               ].map(({ label, value, set, type, ph }) => (
@@ -198,10 +198,10 @@ export default function RegisterPage() {
           {/* Step 2 */}
           {step === 2 && accountType === "pharmacy" && (
             <div className="space-y-4 animate-fade-in">
-              <h2 className="text-lg font-bricolage font-bold text-[#1a2332] mb-4">Pharmacy details</h2>
+              <h2 className="text-lg font-bricolage font-bold text-[#1a2332] mb-4">Distributor details</h2>
               {[
                 { label: "Owner full name *", value: ownerName, set: setOwnerName, ph: "e.g. Ahmed Al Mansouri" },
-                { label: "Pharmacy name *", value: pharmacyName, set: setPharmacyName, ph: "e.g. Al Shifa Pharmacy" },
+                { label: "Distributor name *", value: pharmacyName, set: setPharmacyName, ph: "e.g. Al Shifa Distributors" },
                 { label: "License number *", value: licenseNumber, set: setLicenseNumber, ph: "e.g. DHA-2024-XXXXX" },
                 { label: "Phone number *", value: phone, set: setPhone, ph: `${countryConfig.phone.callingCode} 50 000 0000` },
                 { label: "Location / Address", value: location, set: setLocation, ph: "e.g. Dubai" },
@@ -269,7 +269,7 @@ export default function RegisterPage() {
                   : [
                       ["Email",          email],
                       ["Owner",          ownerName],
-                      ["Pharmacy name",  pharmacyName],
+                      ["Distributor name",  pharmacyName],
                       ["License",        licenseNumber],
                       ["Phone",          phone],
                       ["Location",       location || "—"],

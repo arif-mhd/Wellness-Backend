@@ -58,7 +58,7 @@ const PERMISSION_LABELS: { key: keyof Permissions; title: string; description: s
   {
     key:         "prescription",
     title:       "Prescription Management",
-    description: "Can prescribe medication, adjust dosages, and send prescriptions directly to pharmacies.",
+    description: "Can prescribe medication, adjust dosages, and send prescriptions directly to distributors.",
   },
   {
     key:         "emrUpdates",

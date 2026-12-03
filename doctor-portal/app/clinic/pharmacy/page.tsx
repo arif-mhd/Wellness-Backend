@@ -122,12 +122,12 @@ function ClinicPharmacyContent() {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error ?? "Failed to create pharmacy.");
+        throw new Error(err.error ?? "Failed to create distributor.");
       }
       setMode("none");
       load();
     } catch (err: any) {
-      setError(err.message ?? "Failed to create pharmacy.");
+      setError(err.message ?? "Failed to create distributor.");
     } finally {
       setBusy(false);
     }
@@ -167,7 +167,7 @@ function ClinicPharmacyContent() {
   };
 
   const handleUnlink = async () => {
-    if (!confirm(`Unlink this pharmacy from ${activeBranchName ?? "this branch"}? Its doctors will fall back to the full cross-pharmacy catalogue.`)) return;
+    if (!confirm(`Unlink this distributor from ${activeBranchName ?? "this branch"}? Its doctors will fall back to the full cross-distributor catalogue.`)) return;
     setBusy(true);
     try {
       await apiFetch(`/api/clinics/pharmacies/me${qs}`, { method: "DELETE" });
@@ -180,10 +180,10 @@ function ClinicPharmacyContent() {
   return (
     <div className="px-4 md:px-6 py-6 overflow-y-auto h-full w-full bg-[#F9FAFB]" style={{ fontFamily: "Outfit, sans-serif" }}>
       <div className="max-w-[560px] flex flex-col gap-5">
-        <h1 className="text-[#24292E] text-[26px] font-medium tracking-tight">Pharmacy</h1>
+        <h1 className="text-[#24292E] text-[26px] font-medium tracking-tight">Distributor</h1>
         <p className="text-[#676E76] text-[13px] -mt-2">
-          Affiliate one pharmacy with {hasBranches ? "each branch" : "your clinic"}. Once linked, a branch's doctors'
-          "Add Medicines" search during consultations only shows that pharmacy's own stock, and orders patients place
+          Affiliate one distributor with {hasBranches ? "each branch" : "your clinic"}. Once linked, a branch's doctors'
+          "Add Medicines" search during consultations only shows that distributor's own stock, and orders patients place
           afterward route straight to it.
         </p>
 
@@ -241,7 +241,7 @@ function ClinicPharmacyContent() {
               <div className="flex flex-col col-span-2">
                 <span className="text-[#9EA5AD] text-[10px] uppercase tracking-wider font-semibold mb-0.5">Affiliation</span>
                 <span className="text-[#24292E] text-[12px]">
-                  {pharmacy.affiliation === "owned" ? `Created by ${activeBranchName ?? "your clinic"}` : "Linked from an existing independent pharmacy"}
+                  {pharmacy.affiliation === "owned" ? `Created by ${activeBranchName ?? "your clinic"}` : "Linked from an existing independent distributor"}
                 </span>
               </div>
             </div>
@@ -249,14 +249,14 @@ function ClinicPharmacyContent() {
               <p className="text-[11px] text-[#9EA5AD]">Awaiting platform admin review before it goes live.</p>
             )}
             {pharmacy.status === "rejected" && (
-              <p className="text-[11px] text-[#D92D20]">{pharmacy.rejectedReason ?? "This pharmacy's registration was rejected."}</p>
+              <p className="text-[11px] text-[#D92D20]">{pharmacy.rejectedReason ?? "This distributor's registration was rejected."}</p>
             )}
             <button
               onClick={handleUnlink}
               disabled={busy}
               className="self-start text-[12px] font-medium text-[#D92D20] hover:underline disabled:opacity-50"
             >
-              Unlink pharmacy
+              Unlink distributor
             </button>
           </div>
         ) : pendingLinkRequest ? (
@@ -279,21 +279,21 @@ function ClinicPharmacyContent() {
               onClick={() => { setMode("create"); setError(""); }}
               className="flex-1 bg-gradient-to-b from-[#8AA0FF] to-[#5476FC] text-white text-[13px] font-medium px-5 py-3 rounded-xl shadow-sm hover:shadow-md hover:scale-[1.02] active:scale-[0.98] transition-all"
             >
-              Create New Pharmacy
+              Create New Distributor
             </button>
             <button
               onClick={() => { setMode("link"); setError(""); }}
               className="flex-1 border border-[#D6DEFF] text-[#5476FC] text-[13px] font-medium px-5 py-3 rounded-xl hover:bg-[#EEF2FF] transition-all"
             >
-              Link Existing Pharmacy
+              Link Existing Distributor
             </button>
           </div>
         ) : mode === "create" ? (
           <form onSubmit={handleCreate} className="bg-white border border-[#E4E8F0] rounded-2xl p-5 flex flex-col gap-4">
-            <h2 className="text-[#24292E] text-[15px] font-semibold">Create New Pharmacy{activeBranchName ? ` for ${activeBranchName}` : ""}</h2>
+            <h2 className="text-[#24292E] text-[15px] font-semibold">Create New Distributor{activeBranchName ? ` for ${activeBranchName}` : ""}</h2>
             {error && <div className="bg-red-50 border border-red-200 text-red-700 rounded-lg p-2.5 text-xs text-center">{error}</div>}
             <div className="flex flex-col gap-1.5">
-              <label className="text-[12px] font-semibold text-[#24292E]">Pharmacy Name</label>
+              <label className="text-[12px] font-semibold text-[#24292E]">Distributor Name</label>
               <input required value={pharmacyName} onChange={(e) => setPharmacyName(e.target.value)} className="w-full h-11 border border-[#D6DEFF] rounded-xl px-4 text-[13px] outline-none focus:border-[#5476FC]" />
             </div>
             <div className="flex flex-col gap-1.5">
@@ -329,20 +329,20 @@ function ClinicPharmacyContent() {
                 Cancel
               </button>
               <button type="submit" disabled={busy} className="flex-1 bg-gradient-to-b from-[#8AA0FF] to-[#5476FC] text-white text-[13px] font-medium py-2.5 rounded-lg shadow-md disabled:opacity-50">
-                {busy ? "Creating..." : "Create Pharmacy"}
+                {busy ? "Creating..." : "Create Distributor"}
               </button>
             </div>
           </form>
         ) : (
           <form onSubmit={handleLinkRequest} className="bg-white border border-[#E4E8F0] rounded-2xl p-5 flex flex-col gap-4">
-            <h2 className="text-[#24292E] text-[15px] font-semibold">Link Existing Pharmacy{activeBranchName ? ` to ${activeBranchName}` : ""}</h2>
+            <h2 className="text-[#24292E] text-[15px] font-semibold">Link Existing Distributor{activeBranchName ? ` to ${activeBranchName}` : ""}</h2>
             <p className="text-[#676E76] text-[12px]">
-              Enter the email address the pharmacy uses to log into the pharmacy portal. They'll need to accept the
+              Enter the email address the distributor uses to log into the distributor portal. They'll need to accept the
               invitation from their own dashboard before the link takes effect.
             </p>
             {error && <div className="bg-red-50 border border-red-200 text-red-700 rounded-lg p-2.5 text-xs text-center">{error}</div>}
             <div className="flex flex-col gap-1.5">
-              <label className="text-[12px] font-semibold text-[#24292E]">Pharmacy Email</label>
+              <label className="text-[12px] font-semibold text-[#24292E]">Distributor Email</label>
               <input required type="email" value={linkEmail} onChange={(e) => setLinkEmail(e.target.value)} className="w-full h-11 border border-[#D6DEFF] rounded-xl px-4 text-[13px] outline-none focus:border-[#5476FC]" />
             </div>
             <div className="flex items-center gap-3 mt-2">

@@ -11,8 +11,8 @@ const outfit     = Outfit({ subsets: ["latin"], variable: "--font-outfit" });
 const bricolage  = Bricolage_Grotesque({ subsets: ["latin"], variable: "--font-bricolage" });
 
 export const metadata: Metadata = {
-  title: "Pharmacy Central – Wellness",
-  description: "Manage your pharmacy products and inventory",
+  title: "Distributor Central – Wellness",
+  description: "Manage your distributor products and inventory",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

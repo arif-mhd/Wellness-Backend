@@ -743,7 +743,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
               </div>
 
               <div className="bg-[#EEF2FF] border border-[#C7D2FE] rounded-xl px-4 py-3 text-xs text-[#4F46E5]">
-                As an onboarded pharmacy, edits go live immediately. The admin can flag a product at any time.
+                As an onboarded distributor, edits go live immediately. The admin can flag a product at any time.
               </div>
             </div>
 

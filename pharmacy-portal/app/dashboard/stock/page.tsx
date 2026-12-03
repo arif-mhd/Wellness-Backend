@@ -398,7 +398,7 @@ export default function StockPage() {
       {hasLocation === false && (
         <div className="mb-6 rounded-xl border border-red-100 bg-red-50 px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
           <p className="text-[13px] text-red-700">
-            <span className="font-medium">Patients can't find your pharmacy yet.</span> Orders go to the nearest pharmacy, and yours has no
+            <span className="font-medium">Patients can't find your distributor yet.</span> Orders go to the nearest distributor, and yours has no
             map location, so none of your medicines will be offered until you set one.
           </p>
           <Link href="/dashboard/settings" className="shrink-0 px-4 py-2 bg-white border border-red-200 text-red-700 rounded-lg text-[13px] font-medium">Set location</Link>

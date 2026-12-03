@@ -27,10 +27,10 @@ export default function StockSetupBanner({ hasLocation }: { hasLocation: boolean
   return (
     <div className="mb-8 rounded-xl border border-amber-100 bg-amber-50 px-6 py-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
       <div>
-        <p className="text-[14px] font-medium text-[#383F45]">Finish setting up your pharmacy</p>
+        <p className="text-[14px] font-medium text-[#383F45]">Finish setting up your distributor profile</p>
         <ul className="text-[13px] text-[#676E76] mt-1 list-disc ml-5">
           {needsStock && <li>Upload your stock list so we can tick the medicines you carry.</li>}
-          {!hasLocation && <li>Set your pharmacy’s location so nearby patients are matched to you.</li>}
+          {!hasLocation && <li>Set your distributor’s location so nearby patients are matched to you.</li>}
         </ul>
       </div>
       <div className="flex gap-3 shrink-0">

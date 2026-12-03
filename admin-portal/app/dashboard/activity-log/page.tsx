@@ -27,7 +27,7 @@ const SOURCE_TABS: { key: Source; label: string; color: string }[] = [
   { key: "admin",    label: "Admin",    color: "bg-violet-600 text-white" },
   { key: "doctor",   label: "Doctor",   color: "bg-indigo-600 text-white" },
   { key: "patient",  label: "Patient",  color: "bg-emerald-600 text-white" },
-  { key: "pharmacy", label: "Pharmacy", color: "bg-amber-500 text-white" },
+  { key: "pharmacy", label: "Distributor", color: "bg-amber-500 text-white" },
   { key: "lab",      label: "Lab",      color: "bg-sky-600 text-white" },
 ];
 

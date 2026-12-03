@@ -127,7 +127,7 @@ export default function AddPharmacyPage() {
 
       if (!pharmRes.ok) {
         const d = await pharmRes.json().catch(() => ({}));
-        setError(d.error ?? "Failed to create pharmacy.");
+        setError(d.error ?? "Failed to create distributor.");
         return;
       }
 
@@ -162,9 +162,9 @@ export default function AddPharmacyPage() {
       }
 
       if (productErrors.length) {
-        setSuccessMsg(`Pharmacy created. Some products failed: ${productErrors.join("; ")}`);
+        setSuccessMsg(`Distributor created. Some products failed: ${productErrors.join("; ")}`);
       } else {
-        setSuccessMsg(`Pharmacy "${form.pharmacyName}" created successfully${filledProducts.length ? ` with ${filledProducts.length} product(s)` : ""}.`);
+        setSuccessMsg(`Distributor "${form.pharmacyName}" created successfully${filledProducts.length ? ` with ${filledProducts.length} product(s)` : ""}.`);
       }
 
       setTimeout(() => router.push("/dashboard/pharmacy"), 1800);
@@ -192,8 +192,8 @@ export default function AddPharmacyPage() {
             </svg>
           </button>
           <div>
-            <h1 className="text-[28px] font-medium text-[#1e293b] tracking-tight leading-tight">Add New Pharmacy</h1>
-            <p className="text-[13px] text-slate-400 font-medium mt-0.5">Fill in pharmacy details and optionally add products</p>
+            <h1 className="text-[28px] font-medium text-[#1e293b] tracking-tight leading-tight">Add New Distributor</h1>
+            <p className="text-[13px] text-slate-400 font-medium mt-0.5">Fill in distributor details and optionally add products</p>
           </div>
         </div>
 
@@ -222,9 +222,9 @@ export default function AddPharmacyPage() {
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                   {[
-                    { label: "Pharmacy Name *", name: "pharmacyName", placeholder: "e.g. Apollo Pharmacy", required: true },
-                    { label: "Email Address *", name: "email", type: "email", placeholder: "pharmacy@example.com", required: true },
-                    { label: "Website", name: "website", type: "url", placeholder: "https://pharmacy.com" },
+                    { label: "Distributor Name *", name: "pharmacyName", placeholder: "e.g. Apollo Distributors", required: true },
+                    { label: "Email Address *", name: "email", type: "email", placeholder: "distributor@example.com", required: true },
+                    { label: "Website", name: "website", type: "url", placeholder: "https://distributor.com" },
                   ].map(({ label, name, type = "text", placeholder, required }) => (
                     <div key={name} className="flex flex-col gap-1.5">
                       <label className={labelCls}>{label}</label>
@@ -258,7 +258,7 @@ export default function AddPharmacyPage() {
                   </div>
                   <div className="sm:col-span-2 flex flex-col gap-1.5">
                     <label className={labelCls}>Description</label>
-                    <textarea name="description" value={form.description} onChange={handleFormChange} placeholder="Brief description about the pharmacy..." rows={3} className={`${inputCls} resize-none`} />
+                    <textarea name="description" value={form.description} onChange={handleFormChange} placeholder="Brief description about the distributor..." rows={3} className={`${inputCls} resize-none`} />
                   </div>
                 </div>
               </div>
@@ -482,7 +482,7 @@ export default function AddPharmacyPage() {
               {/* Summary + submit */}
               <div className="bg-[#f8fafd] rounded-[2rem] border border-slate-100 p-6 space-y-3 text-[12px] text-slate-500 font-semibold">
                 <p className="text-[13px] font-medium text-slate-800 mb-1">Summary</p>
-                <p>Pharmacy: <span className="text-slate-800">{form.pharmacyName || "—"}</span></p>
+                <p>Distributor: <span className="text-slate-800">{form.pharmacyName || "—"}</span></p>
                 <p>Owner: <span className="text-slate-800">{form.ownerName || "—"}</span></p>
                 <p>Products: <span className="text-slate-800">{products.filter(p => p.name.trim()).length}</span></p>
                 <p>Status after creation: <span className="text-teal-600 font-semibold">Approved</span></p>
@@ -507,7 +507,7 @@ export default function AddPharmacyPage() {
                       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" />
                       </svg>
-                      Add Pharmacy
+                      Add Distributor
                     </>
                   )}
                 </button>

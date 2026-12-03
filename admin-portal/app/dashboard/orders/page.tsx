@@ -85,7 +85,7 @@ export default function OrdersPage() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [activeTab, setActiveTab] = useState<"All" | "Pharmacy" | "Lab" | "Radiology">("All");
+  const [activeTab, setActiveTab] = useState<"All" | "Distributor" | "Lab" | "Radiology">("All");
   const [search, setSearch] = useState("");
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -167,7 +167,7 @@ export default function OrdersPage() {
             {/* Tabs & Search */}
             <div className="flex flex-col md:flex-row md:items-center justify-between mb-1 gap-4">
               <div className="flex flex-wrap items-center gap-2">
-                {(["All", "Pharmacy", "Lab", "Radiology"] as const).map(tab => (
+                {(["All", "Distributor", "Lab", "Radiology"] as const).map(tab => (
                   <button
                     key={tab}
                     onClick={() => { setActiveTab(tab); setPage(1); setSelectedId(null); }}
@@ -199,7 +199,7 @@ export default function OrdersPage() {
             {/* Filter row */}
             <div className="hidden md:flex items-center justify-between text-[13px] font-medium text-[#64748B] select-none mt-4 mb-2">
               <div className="flex items-center gap-5 flex-wrap flex-1">
-                {["Name", "Order Type", "Pharmacy", "Doctor", "Patient", "Date range", "Payment type", "Status"].map(f => (
+                {["Name", "Order Type", "Distributor", "Doctor", "Patient", "Date range", "Payment type", "Status"].map(f => (
                   <span key={f} className="flex items-center gap-1.5 hover:text-slate-800 cursor-pointer transition">
                     {f}
                     <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -226,7 +226,7 @@ export default function OrdersPage() {
                         <div className="flex items-center gap-1 cursor-pointer hover:text-slate-500">Order ID <DoubleCaret /></div>
                       </th>
                       <th className="pb-4 pt-1 font-medium w-[20%]">Patient Name</th>
-                      <th className="pb-4 pt-1 font-medium w-[20%]">Pharmacy</th>
+                      <th className="pb-4 pt-1 font-medium w-[20%]">Distributor</th>
                       <th className="pb-4 pt-1 font-medium w-[16%]">
                         <div className="flex items-center gap-1 cursor-pointer hover:text-slate-500">Date Ordered <DoubleCaret /></div>
                       </th>
@@ -241,7 +241,7 @@ export default function OrdersPage() {
                     {!loading && paginated.length === 0 && (
                       <tr>
                         <td colSpan={7} className="py-16 text-center text-slate-400 text-[13px] font-medium">
-                          {search ? "No orders match your search." : "No pharmacy orders yet."}
+                          {search ? "No orders match your search." : "No distributor orders yet."}
                         </td>
                       </tr>
                     )}
@@ -295,7 +295,7 @@ export default function OrdersPage() {
               <div className="md:hidden flex flex-col gap-4">
                 {!loading && paginated.length === 0 && (
                   <div className="py-16 text-center text-slate-400 text-[13px] font-medium">
-                    {search ? "No orders match your search." : "No pharmacy orders yet."}
+                    {search ? "No orders match your search." : "No distributor orders yet."}
                   </div>
                 )}
                 {paginated.map(o => {
@@ -320,7 +320,7 @@ export default function OrdersPage() {
                           <p className="text-[13px] font-medium text-slate-800 leading-tight">{o.patientName}</p>
                         </div>
                         <div>
-                          <p className="text-[10px] text-slate-400 uppercase tracking-wider mb-0.5">Pharmacy</p>
+                          <p className="text-[10px] text-slate-400 uppercase tracking-wider mb-0.5">Distributor</p>
                           <p className="text-[13px] font-medium text-slate-800 leading-tight">{o.pharmacyName}</p>
                         </div>
                       </div>

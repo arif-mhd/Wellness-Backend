@@ -116,7 +116,7 @@ export default function FeedbackPage() {
 
   function getFolderLabel(folder: string) {
     if (folder === "appointment") return "Consult";
-    if (folder === "pharmacy") return "Pharmacy";
+    if (folder === "pharmacy") return "Distributor";
     if (folder === "lab") return "Lab";
     return folder;
   }
@@ -149,7 +149,7 @@ export default function FeedbackPage() {
                 {[
                   { value: "", label: "All Reviews" },
                   { value: "consultation", label: "Consultations" },
-                  { value: "pharmacy", label: "Pharmacy" },
+                  { value: "pharmacy", label: "Distributor" },
                   { value: "lab", label: "Diagnostics/Lab" },
                 ].map((tab) => {
                   const isActive = filterFolder === tab.value;

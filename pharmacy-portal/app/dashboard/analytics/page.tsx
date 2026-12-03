@@ -133,7 +133,7 @@ export default function AnalyticsPage() {
         {stats.history.length === 0 ? (
           <div className="py-20 flex flex-col items-center justify-center text-center">
             <p className="font-medium text-[#24292E] mb-1">No rating history yet</p>
-            <p className="text-xs text-[#676E76]">Once patients review your {isLab ? "lab" : "pharmacy"}, trends will appear here.</p>
+            <p className="text-xs text-[#676E76]">Once patients review your {isLab ? "lab" : "distributor"}, trends will appear here.</p>
           </div>
         ) : (
           <div className="h-[280px] w-full">

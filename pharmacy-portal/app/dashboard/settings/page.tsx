@@ -65,7 +65,7 @@ export default function SettingsPage() {
     <div className="px-8 pb-12 pt-6 max-w-6xl mx-auto w-full font-outfit animate-fade-in">
       <div className="mb-8 mt-2">
         <h1 className="text-[28px] text-[#383F45] font-normal tracking-[-0.56px] leading-none mb-2">Settings</h1>
-        <p className="text-sm text-[#676E76] tracking-[-0.28px]">Manage your {isLab ? "lab" : "pharmacy"} portal preferences and configuration.</p>
+        <p className="text-sm text-[#676E76] tracking-[-0.28px]">Manage your {isLab ? "lab" : "distributor"} portal preferences and configuration.</p>
       </div>
 
       <div className="flex flex-col md:flex-row gap-8 bg-white p-6 rounded-2xl border border-[#EBEEF5] shadow-sm">
@@ -194,7 +194,7 @@ function GeneralSettings() {
 
   const handleSave = async () => {
     if (!formData.pharmacyName.trim() || !formData.ownerName.trim() || !formData.licenseNumber.trim() || !formData.email.trim() || !formData.phone.trim()) {
-      setMessage({ type: 'error', text: `${isLab ? "Lab" : "Pharmacy"} name, ${isLab ? "director" : "owner"} name, license, email and phone are required.` });
+      setMessage({ type: 'error', text: `${isLab ? "Lab" : "Distributor"} name, ${isLab ? "director" : "owner"} name, license, email and phone are required.` });
       return;
     }
     setSaving(true);
@@ -237,7 +237,7 @@ function GeneralSettings() {
       setSavedFormData(formData);
       setSavedCoords(coords);
       setSavedIdentityValues(identityValues);
-      setMessage({ type: 'success', text: `${isLab ? "Lab" : "Pharmacy"} information updated successfully!` });
+      setMessage({ type: 'success', text: `${isLab ? "Lab" : "Distributor"} information updated successfully!` });
       setIsEditing(false);
     } catch (err: any) {
       console.error(err);
@@ -281,7 +281,7 @@ function GeneralSettings() {
       <div className="space-y-5 max-w-2xl">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div className="space-y-2">
-            <label className={labelCls}>{isLab ? "Lab Name" : "Pharmacy Name"}</label>
+            <label className={labelCls}>{isLab ? "Lab Name" : "Distributor Name"}</label>
             <input type="text" name="pharmacyName" value={formData.pharmacyName} onChange={handleChange} disabled={!isEditing} className={activeInputCls} />
           </div>
           <div className="space-y-2">
@@ -550,7 +550,7 @@ function ClinicAffiliationSettings() {
     <div className="animate-in fade-in duration-300">
       <h2 className="text-[#24292E] font-semibold text-[18px] tracking-[-0.36px] mb-6 border-b border-[#EBEEF5] pb-3">Clinic Affiliation</h2>
       <p className="text-[#676E76] text-[12px] mb-6 -mt-3">
-        Your {isLab ? "lab" : "pharmacy"} can serve more than one clinic or branch at a time — each accepted invitation adds another
+        Your {isLab ? "lab" : "distributor"} can serve more than one clinic or branch at a time — each accepted invitation adds another
         affiliation below.
       </p>
 
@@ -581,7 +581,7 @@ function ClinicAffiliationSettings() {
           <div key={r.fromClinicId} className="p-5 rounded-xl border border-[#EBEEF5] bg-white shadow-sm">
             <p className="text-[#24292E] text-sm font-semibold mb-1">Clinic affiliation request</p>
             <p className="text-[#676E76] text-[12px] mb-4">
-              <strong>{r.fromClinicName}</strong> would like to affiliate your {isLab ? "lab" : "pharmacy"} with their clinic.{" "}
+              <strong>{r.fromClinicName}</strong> would like to affiliate your {isLab ? "lab" : "distributor"} with their clinic.{" "}
               {isLab
                 ? "Their doctors would only refer patients to your lab, and their patients' bookings would route to you."
                 : "Their doctors would only prescribe from your stock, and their patients' orders would route to you."}
@@ -599,7 +599,7 @@ function ClinicAffiliationSettings() {
 
         {affiliations.length === 0 && linkRequests.length === 0 && (
           <p className="text-[#676E76] text-[13px]">
-            No clinic affiliations. Your {isLab ? "lab" : "pharmacy"} operates independently — a clinic can send you a link invitation
+            No clinic affiliations. Your {isLab ? "lab" : "distributor"} operates independently — a clinic can send you a link invitation
             from their own dashboard using this account's login email.
           </p>
         )}
@@ -711,7 +711,7 @@ function PayoutSettings() {
             type="text"
             value={bankDetails.accountHolderName}
             onChange={(e) => setBankDetails((prev) => ({ ...prev, accountHolderName: e.target.value }))}
-            placeholder="e.g. Al Shifa Pharmacy LLC"
+            placeholder="e.g. Al Shifa Distributors LLC"
             className={inputCls}
           />
         </div>

@@ -53,7 +53,7 @@ export function BrandingProvider({ children }: { children: React.ReactNode }) {
           secondaryColor: b.secondaryColor || null,
         };
         setBranding(resolved);
-        if (b.name) document.title = `${b.name} – Pharmacy Portal`;
+        if (b.name) document.title = `${b.name} – Distributor Portal`;
         document.documentElement.style.setProperty("--brand-primary", resolved.primaryColor || FALLBACK_PRIMARY);
         document.documentElement.style.setProperty("--brand-secondary", resolved.secondaryColor || FALLBACK_SECONDARY);
       })

@@ -103,7 +103,7 @@ export default function MedicineRequestsPage() {
       if (!mergeId) { setActionError("Pick the catalogue medicine this is the same as."); return; }
       body = { catalogId: mergeId };
     } else {
-      if (!reason.trim()) { setActionError("Give the pharmacy a reason."); return; }
+      if (!reason.trim()) { setActionError("Give the distributor a reason."); return; }
       body = { reason: reason.trim() };
     }
     setBusy(true);
@@ -135,8 +135,8 @@ export default function MedicineRequestsPage() {
         <div>
           <h1 className="text-[28px] font-medium text-[#1e293b] tracking-tight">Medicine Requests</h1>
           <p className="text-[13px] text-slate-500 mt-1 max-w-2xl">
-            Medicines a pharmacy stocks that are not in the central catalog. Add the composition it contains, merge it
-            into a composition you already list (for example a brand of it), or reject it. The pharmacy keeps its own
+            Medicines a distributor stocks that are not in the central catalog. Add the composition it contains, merge it
+            into a composition you already list (for example a brand of it), or reject it. The distributor keeps its own
             brand and price.
           </p>
         </div>
@@ -177,11 +177,11 @@ export default function MedicineRequestsPage() {
                         {r.requiresPrescription && <span className="ml-2 text-[11px] font-medium text-amber-600 bg-amber-50 rounded-full px-2 py-0.5">Prescription</span>}
                       </p>
                       <p className="text-[12px] text-slate-500 mt-1">
-                        Requested by {r.pharmacyName ?? "a pharmacy"} · {new Date(r.createdAt).toLocaleDateString()}
+                        Requested by {r.pharmacyName ?? "a distributor"} · {new Date(r.createdAt).toLocaleDateString()}
                         {r.form ? ` · ${r.form}` : ""}{r.category ? ` · ${r.category}` : ""}
                       </p>
                       <p className="text-[12px] text-slate-500 mt-0.5">
-                        Sold by the pharmacy as “{r.name}”{r.price !== null && r.price !== undefined ? ` at ${r.price} ${currency.code}` : " (no price given — ask them to resend)"}{r.numberOfTablets ? ` · pack of ${r.numberOfTablets}` : ""}
+                        Sold by the distributor as “{r.name}”{r.price !== null && r.price !== undefined ? ` at ${r.price} ${currency.code}` : " (no price given — ask them to resend)"}{r.numberOfTablets ? ` · pack of ${r.numberOfTablets}` : ""}
                       </p>
                       {r.note && <p className="text-[12px] text-slate-500 mt-1">“{r.note}”</p>}
                       {r.status === "approved" && <p className="text-[12px] text-[#1FAF65] mt-2">Added to the catalog{resolved ? ` as ${label(resolved)}` : ""}.</p>}
@@ -217,7 +217,7 @@ export default function MedicineRequestsPage() {
                             Prescription required
                           </label>
                           <p className="text-[11px] text-slate-400">
-                            The composition is added to the catalog and stocked for {r.pharmacyName ?? "the pharmacy"} straight away,
+                            The composition is added to the catalog and stocked for {r.pharmacyName ?? "the distributor"} straight away,
                             sold as “{r.name}”{r.price !== null && r.price !== undefined ? ` at ${r.price} ${currency.code}` : ""}.
                           </p>
                         </>
@@ -238,7 +238,7 @@ export default function MedicineRequestsPage() {
                         </label>
                       )}
                       {active.kind === "reject" && (
-                        <label className="text-[12px] text-slate-600">Reason (shown to the pharmacy) *
+                        <label className="text-[12px] text-slate-600">Reason (shown to the distributor) *
                           <textarea className={inputCls} rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
                         </label>
                       )}

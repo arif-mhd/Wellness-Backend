@@ -102,7 +102,7 @@ export default function MedicineCatalogPage() {
   }
 
   async function setStatus(m: CatalogMedicine, status: "active" | "retired") {
-    if (status === "retired" && !window.confirm(`Retire ${m.name}? It will show as out of stock for every pharmacy.`)) return;
+    if (status === "retired" && !window.confirm(`Retire ${m.name}? It will show as out of stock for every distributor.`)) return;
     const res = await apiFetch(`/api/admin/catalogue/${m.id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -155,8 +155,8 @@ export default function MedicineCatalogPage() {
             <h1 className="text-[28px] font-medium text-[#1e293b] tracking-tight">Medicine Catalog</h1>
             <p className="text-[13px] text-slate-500 mt-1 max-w-2xl">
               The central list of medicines by composition (active ingredient, strength and form), with no brands.
-              Each pharmacy ticks the compositions it stocks and enters its own brand and price, and patients are
-              served by the nearest pharmacy that has the medicine.
+              Each distributor ticks the compositions it stocks and enters its own brand and price, and patients are
+              served by the nearest distributor that has the medicine.
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -274,7 +274,7 @@ export default function MedicineCatalogPage() {
               <div className="grid grid-cols-2 gap-4">
                 <label className="col-span-2 text-[12px] text-slate-600">Composition (generic name) *
                   <input className={inputCls} placeholder="Paracetamol, or Amoxicillin + Clavulanate" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-                  <span className="block text-[11px] text-slate-400 mt-1">Use the active ingredient, not a brand. Pharmacies add their own brand and price.</span>
+                  <span className="block text-[11px] text-slate-400 mt-1">Use the active ingredient, not a brand. Distributors add their own brand and price.</span>
                 </label>
                 <label className="text-[12px] text-slate-600">Strength
                   <input className={inputCls} placeholder="500mg" value={form.strength} onChange={(e) => setForm({ ...form, strength: e.target.value })} />
@@ -294,7 +294,7 @@ export default function MedicineCatalogPage() {
                 </label>
               </div>
               {editingId && (
-                <p className="text-[11px] text-slate-400 mt-3">Saving updates the composition details at every pharmacy that stocks it. Their own brand and price are not changed.</p>
+                <p className="text-[11px] text-slate-400 mt-3">Saving updates the composition details at every distributor that stocks it. Their own brand and price are not changed.</p>
               )}
               {formError && <p className="text-[13px] text-red-500 mt-3">{formError}</p>}
               <div className="flex justify-end gap-3 mt-6">

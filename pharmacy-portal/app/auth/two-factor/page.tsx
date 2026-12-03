@@ -168,7 +168,7 @@ function TwoFactorInner() {
             <div className="absolute inset-0 bg-indigo-900/5 group-hover:bg-indigo-900/0 transition-colors duration-500 z-10" />
             <Image
               src={pharmacyPortalImg}
-              alt="Pharmacy Central"
+              alt="Distributor Central"
               fill
               priority
               className="object-cover transform group-hover:scale-[1.02] transition-transform duration-[2000ms] ease-out"

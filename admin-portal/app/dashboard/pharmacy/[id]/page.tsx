@@ -166,7 +166,7 @@ export default function PharmacyProfilePage({ params }: { params: Promise<{ id: 
           const d = await phRes.json();
           setPharmacy(d.pharmacy);
         } else {
-          setError("Pharmacy not found.");
+          setError("Distributor not found.");
         }
 
         if (prRes.ok) {
@@ -174,7 +174,7 @@ export default function PharmacyProfilePage({ params }: { params: Promise<{ id: 
           setProducts(d.products ?? []);
         }
       } catch {
-        setError("Failed to load pharmacy data.");
+        setError("Failed to load distributor data.");
       } finally {
         setLoading(false);
       }
@@ -246,7 +246,7 @@ export default function PharmacyProfilePage({ params }: { params: Promise<{ id: 
     return (
       <ProtectedRoute>
         <div className="w-full flex items-center justify-center py-32 text-slate-400 text-sm font-semibold">
-          Loading pharmacy details…
+          Loading distributor details…
         </div>
       </ProtectedRoute>
     );
@@ -256,12 +256,12 @@ export default function PharmacyProfilePage({ params }: { params: Promise<{ id: 
     return (
       <ProtectedRoute>
         <div className="w-full flex flex-col items-center justify-center py-32 gap-4">
-          <p className="text-red-500 font-semibold text-sm">{error || "Pharmacy not found."}</p>
+          <p className="text-red-500 font-semibold text-sm">{error || "Distributor not found."}</p>
           <button
             onClick={() => router.push("/dashboard/pharmacy")}
             className="text-[#6A8BFF] text-sm font-semibold hover:underline"
           >
-            Back to Pharmacy
+            Back to Distributors
           </button>
         </div>
       </ProtectedRoute>
@@ -286,7 +286,7 @@ export default function PharmacyProfilePage({ params }: { params: Promise<{ id: 
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M15 19l-7-7 7-7" />
               </svg>
             </button>
-            <h1 className="text-[26px] font-medium text-[#1e293b] tracking-tight">Pharmacy Details</h1>
+            <h1 className="text-[26px] font-medium text-[#1e293b] tracking-tight">Distributor Details</h1>
           </div>
 
           {/* Main Header Card */}
@@ -316,7 +316,7 @@ export default function PharmacyProfilePage({ params }: { params: Promise<{ id: 
                 Edit
               </button>
               <button className="flex-1 sm:flex-none px-8 py-3.5 bg-[#eef2ff] hover:bg-[#e0e7ff] text-[#4f46e5] text-[13px] font-semibold rounded-2xl transition active:scale-95 text-center">
-                Deactivate Pharmacy
+                Deactivate Distributor
               </button>
             </div>
           </div>
@@ -491,7 +491,7 @@ export default function PharmacyProfilePage({ params }: { params: Promise<{ id: 
                         <svg className="w-10 h-10 mb-4 opacity-30" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
                         </svg>
-                        <p className="text-sm font-semibold">No products for this pharmacy</p>
+                        <p className="text-sm font-semibold">No products for this distributor</p>
                       </div>
                     ) : (
                       <table className="w-full text-left border-collapse block lg:table">

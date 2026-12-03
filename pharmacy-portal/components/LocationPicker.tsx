@@ -69,7 +69,7 @@ export default function LocationPicker({ value, onChange, disabled, inputClassNa
         <input type="text" inputMode="decimal" placeholder="Longitude" disabled={disabled} value={lng} onChange={(e) => commit(lat, e.target.value)} className={inputClassName} />
       </div>
       {invalid && <p className="text-[12px] text-red-500">Enter a latitude between -90 and 90 and a longitude between -180 and 180.</p>}
-      {!value && !invalid && <p className="text-[12px] text-slate-400">Patients can only be matched to your pharmacy once its location is set.</p>}
+      {!value && !invalid && <p className="text-[12px] text-slate-400">Patients can only be matched to your distributor once its location is set.</p>}
     </div>
   );
 }

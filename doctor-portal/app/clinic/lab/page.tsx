@@ -431,7 +431,7 @@ function ClinicLabContent() {
           <form onSubmit={handleLinkRequest} className="bg-white border border-[#E4E8F0] rounded-2xl p-5 flex flex-col gap-4">
             <h2 className="text-[#24292E] text-[15px] font-semibold">Link Existing Lab{activeBranchName ? ` to ${activeBranchName}` : ""}</h2>
             <p className="text-[#676E76] text-[12px]">
-              Enter the email address the lab uses to log into the pharmacy portal. They'll need to accept the
+              Enter the email address the lab uses to log into the distributor portal. They'll need to accept the
               invitation from their own dashboard before the link takes effect.
             </p>
             {error && <div className="bg-red-50 border border-red-200 text-red-700 rounded-lg p-2.5 text-xs text-center">{error}</div>}

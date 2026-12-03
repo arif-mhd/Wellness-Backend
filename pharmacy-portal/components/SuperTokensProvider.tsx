@@ -21,7 +21,7 @@ async function addOrgSlugHeader(context: { url: string; requestInit: RequestInit
 if (typeof window !== "undefined") {
   SuperTokens.init({
     appInfo: {
-      appName: "Wellness Pharmacy Portal",
+      appName: "Wellness Distributor Portal",
       apiDomain: process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001",
       apiBasePath: "/auth",
     },

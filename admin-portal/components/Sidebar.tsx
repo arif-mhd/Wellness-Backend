@@ -81,7 +81,7 @@ const navItems = [
   },
   {
     href: "/dashboard/pharmacy",
-    label: "Pharmacy",
+    label: "Distributors",
     icon: (active: boolean) => (
       <svg className="w-[1.1rem] h-[1.1rem]" fill="none" stroke={active ? "white" : "currentColor"} viewBox="0 0 24 24" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
         <path d="M10.5 20.5l-6-6a4.243 4.243 0 0 1 6-6l6 6a4.243 4.243 0 0 1-6 6z" />

@@ -298,7 +298,7 @@ export default function AddMedicines({ medicines, onChange, currentDoctorId, cli
                 )}
                 {!customMode && !selectedProduct && (
                   <p className="text-[10px] text-[#838B95] font-medium italic">
-                    Prescribe by composition — pick a brand once it's selected, or leave it to the nearest pharmacy
+                    Prescribe by composition — pick a brand once it's selected, or leave it to the nearest distributor
                   </p>
                 )}
 
@@ -434,7 +434,7 @@ export default function AddMedicines({ medicines, onChange, currentDoctorId, cli
               </div>
               {selectedProduct && TIMES_PER_DAY[frequency] && durationDays && (
                 <p className="text-[10px] text-[#838B95] -mt-2">
-                  Auto-calculated from {frequency.toLowerCase()} × {durationDays} days — this is what gets ordered from the pharmacy. Adjust if a dose is more than 1 unit.
+                  Auto-calculated from {frequency.toLowerCase()} × {durationDays} days — this is what gets ordered from the distributor. Adjust if a dose is more than 1 unit.
                 </p>
               )}
 

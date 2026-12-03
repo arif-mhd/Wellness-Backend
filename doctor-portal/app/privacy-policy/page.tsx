@@ -91,7 +91,7 @@ export default async function PrivacyPolicyPage() {
         <h2 className="text-[#24292E] text-[18px] font-medium tracking-[-0.36px] mt-9 mb-3">How We Use Your Information</h2>
         <ul className="list-disc pl-5 mb-6 space-y-2 marker:text-[#C4C9CF]">
           <li>To create and manage your account, and verify your identity.</li>
-          <li>To connect you with doctors{hasFeature("pharmacy") ? ", pharmacies" : ""}{hasFeature("lab_booking") ? ", labs" : ""} and deliver the healthcare services you request.</li>
+          <li>To connect you with doctors{hasFeature("pharmacy") ? ", distributors" : ""}{hasFeature("lab_booking") ? ", labs" : ""} and deliver the healthcare services you request.</li>
           <li>To process payments for services booked through the App.</li>
           <li>To send you appointment reminders, order updates, and important service notifications.</li>
           <li>To improve the App's features, reliability, and security.</li>
@@ -102,7 +102,7 @@ export default async function PrivacyPolicyPage() {
         <p className="mb-2">We share your information only as needed to provide our services:</p>
         <ul className="list-disc pl-5 mb-6 space-y-2 marker:text-[#C4C9CF]">
           <li>With the doctor(s) you consult, so they can provide care.</li>
-          {hasFeature("pharmacy") && <li>With pharmacies, to fulfill medicine orders you place.</li>}
+          {hasFeature("pharmacy") && <li>With distributors, to fulfill medicine orders you place.</li>}
           {hasFeature("lab_booking") && <li>With diagnostic labs, to fulfill test bookings you place.</li>}
           <li>With payment processors, to complete transactions securely.</li>
           <li>With service providers who help us operate the App (e.g. cloud hosting), under confidentiality obligations.</li>
