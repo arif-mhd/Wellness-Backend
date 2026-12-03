@@ -1958,7 +1958,7 @@ router.post("/:id/order-medicines/preview", requireRole("patient"), requireFeatu
     );
     res.json({
       lines: plan.details.map((d) => ({
-        medicineId: d.emrId, name: d.name, catalogId: d.catalogId, packs: d.packs, packSize: d.packSize,
+        medicineId: d.emrId, name: d.name, catalogId: d.catalogId, productId: d.productId, packs: d.packs, packSize: d.packSize,
         unitPrice: d.unitPrice, lineTotal: d.lineTotal, available: d.available,
       })),
       unavailable: plan.outOfStock,

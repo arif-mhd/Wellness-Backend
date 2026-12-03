@@ -102,6 +102,45 @@ export async function validateOrderItems(items: OrderItemInput[], orgId: string)
   return { ok: true, items: validatedItems, total_amount };
 }
 
+export interface CartPreviewItem { medicine_id: string; quantity: number; name: string; unit_price: number }
+export interface CartPreviewResult {
+  packages: { package: number; items: CartPreviewItem[] }[];
+  /** medicine_ids no longer real, approved and in stock. */
+  outOfStock: string[];
+}
+
+// Checks each already-chosen cart line (a specific distributor's listing,
+// picked by the patient when it was added) is still real, approved and in
+// stock, and groups what's left by distributor for the checkout "Package
+// 1/2…" display. Unlike validateOrderItems this never fails fast — every
+// unavailable line is collected so the patient can be shown all of them at
+// once — and it places no order.
+export async function previewCart(items: OrderItemInput[], orgId: string): Promise<CartPreviewResult> {
+  const orgPharmacyIds = await getPharmacyIdsForOrg(orgId);
+  const outOfStock: string[] = [];
+  const byPharmacy = new Map<string, CartPreviewItem[]>();
+  if (orgPharmacyIds.length) {
+    const { clause: orgClause, parameters: orgParams } = buildInClause("c.pharmacyId", orgPharmacyIds);
+    for (const item of items) {
+      const { resources } = await pharmacyProductsContainer.items.query({
+        query: `SELECT * FROM c WHERE c.id = @id AND c.status = 'approved' AND c.inStock != false AND (NOT IS_DEFINED(c.flagged) OR c.flagged = false) AND ${orgClause}`,
+        parameters: [{ name: "@id", value: item.medicine_id }, ...orgParams],
+      } as any).fetchAll();
+      const product = resources[0] as any;
+      if (!product) { outOfStock.push(item.medicine_id); continue; }
+      const arr = byPharmacy.get(product.pharmacyId) ?? [];
+      arr.push({ medicine_id: product.id, quantity: item.quantity, name: product.name, unit_price: product.price });
+      byPharmacy.set(product.pharmacyId, arr);
+    }
+  } else {
+    outOfStock.push(...items.map((i) => i.medicine_id));
+  }
+  return {
+    packages: [...byPharmacy.values()].map((packageItems, idx) => ({ package: idx + 1, items: packageItems })),
+    outOfStock,
+  };
+}
+
 // A shared order's own top-level `status` becomes a derived summary once
 // items can be fulfilled independently — "confirmed"/"shipped"/"delivered"
 // when every item agrees, "partial" the moment they diverge (e.g. one

@@ -7,7 +7,7 @@ import {
 } from "../config/cosmos";
 import { getPharmacyIdsForOrg } from "../utils/orgScope";
 import { buildInClause } from "../utils/clinicScope";
-import { LatLng, isLatLng } from "../utils/geo";
+import { LatLng, isLatLng, haversineKm } from "../utils/geo";
 import { routeCart, medicineKey, CartLine, RoutingResult, StockOffer } from "../utils/pharmacyRouting";
 import { genericsForBrand } from "../utils/medicineBrands";
 import {
@@ -310,7 +310,69 @@ export function availability(
   return { inStock: true, price: routed.packages[0]?.lines[0]?.unitPrice ?? cheapest ?? 0 };
 }
 
-export function toPatientMedicine(m: any, a: { inStock: boolean; price: number }) {
+// The patient now picks a specific brand+price listing rather than being
+// auto-routed to one, so browsing/summary views no longer gate on distance at
+// all: "in stock" means any distributor's listing at all, and "price" is the
+// cheapest of them ("from AED X"). Used by both the list and detail routes;
+// `availability` above stays as the chat medicine-suggestion resolver's own
+// nearest-pharmacy check, which still wants a real location gate.
+export function catalogueSummary(catalogId: string, stock: Map<string, StockOffer[]>): { inStock: boolean; price: number } {
+  const offers = stock.get(catalogId) ?? [];
+  const cheapest = offers.reduce<number | null>((lo, o) => (typeof o.price === "number" && (lo === null || o.price < lo) ? o.price : lo), null);
+  return { inStock: offers.length > 0, price: cheapest ?? 0 };
+}
+
+export interface PatientListing {
+  listingId: string;
+  brandName: string | null;
+  price: number | null;
+  packSize: string | null;
+}
+
+// Every distinct brand+price a patient can choose for one composition — what
+// used to be a single auto-routed line is now the patient's own pick, and the
+// order goes straight to whichever distributor listed the one they chose.
+// Identical (brand, price) offers from different distributors collapse into
+// one shown line; among a tied group, whichever distributor is nearest to the
+// patient's (demo) location is the one that actually fulfils it — the same
+// mocked distance data "nearest pharmacy" used before patients chose their own
+// brand, now only used to break a display tie rather than to auto-route.
+export function listingsForCatalogId(
+  catalogId: string,
+  stock: Map<string, StockOffer[]>,
+  pharmacyLocations: Map<string, LatLng>,
+  patient: LatLng | null
+): PatientListing[] {
+  const offers = stock.get(catalogId) ?? [];
+  const groups = new Map<string, StockOffer[]>();
+  for (const o of offers) {
+    const key = `${(o.name ?? "").trim().toLowerCase()}|${o.price ?? ""}`;
+    const arr = groups.get(key);
+    if (arr) arr.push(o); else groups.set(key, [o]);
+  }
+  const out: PatientListing[] = [];
+  for (const group of groups.values()) {
+    let chosen = group[0];
+    if (patient && group.length > 1) {
+      let bestKm = Infinity;
+      for (const o of group) {
+        const loc = pharmacyLocations.get(o.pharmacyId);
+        if (!loc) continue;
+        const km = haversineKm(patient, loc);
+        if (km < bestKm) { bestKm = km; chosen = o; }
+      }
+    }
+    out.push({
+      listingId: chosen.productId,
+      brandName: chosen.name ?? null,
+      price: typeof chosen.price === "number" ? chosen.price : null,
+      packSize: chosen.packSize ?? null,
+    });
+  }
+  return out.sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
+}
+
+export function toPatientMedicine(m: any, a: { inStock: boolean; price: number }, listings: PatientListing[] = []) {
   const inStock = a.inStock;
   return {
     id: m.id,
@@ -333,6 +395,9 @@ export function toPatientMedicine(m: any, a: { inStock: boolean; price: number }
     benefits: m.benefits,
     sideEffects: m.sideEffects,
     howToUse: m.howToUse,
+    // Every brand/price a patient can pick for this composition — empty for
+    // the AI chat's resolveMedicineSuggestions caller, which doesn't pass one.
+    listings,
     source: "catalogue" as const,
   };
 }
