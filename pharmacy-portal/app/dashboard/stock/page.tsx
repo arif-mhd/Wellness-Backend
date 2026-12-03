@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAccountRole } from "@/hooks/useAccountRole";
@@ -8,16 +8,21 @@ import { useCountryConfig } from "@/components/CountryConfigContext";
 import { apiFetch } from "@/lib/apiFetch";
 import { fileKind, readSpreadsheet, StockRow, brandFromRowName } from "@/lib/stockFile";
 
-// The catalogue lists COMPOSITIONS (no brands). For each one the pharmacy ticks,
-// it says which brand it sells and at what price.
+// The catalogue lists COMPOSITIONS (no brands). For each one the pharmacy
+// ticks, it says which brand(s) it sells and at what price(s) — more than one
+// brand of the same composition is fine, each is its own listing.
+interface CatalogListing { listingId: string | null; brandName: string | null; manufacturer: string | null; price: number | null; numberOfTablets: string | null; inStock: boolean }
 interface CatalogItem {
   id: string; name: string; strength: string | null; form: string | null; category: string;
-  requiresPrescription: boolean; selected: boolean;
-  brandName: string | null; manufacturer: string | null; price: number | null; numberOfTablets: string | null;
+  requiresPrescription: boolean; selected: boolean; listings: CatalogListing[];
 }
-// What the pharmacy enters per ticked composition: its brand, its price, and the units in one pack.
-interface Entry { brandName: string; price: string; packSize: string }
-const blankEntry = (): Entry => ({ brandName: "", price: "", packSize: "" });
+// What the pharmacy enters per listing: its brand, its price, and the units in
+// one pack. `listingId` is set once it's been saved; `clientKey` is a stable
+// local id for React/row-editing purposes and is never sent to the server.
+interface Entry { clientKey: string; listingId?: string; brandName: string; price: string; packSize: string }
+let clientKeySeq = 0;
+const newClientKey = () => `new-${++clientKeySeq}`;
+const blankEntry = (): Entry => ({ clientKey: newClientKey(), brandName: "", price: "", packSize: "" });
 interface MedicineRequest {
   id: string; name: string; strength: string | null; price: number | null; numberOfTablets?: string | null;
   status: "pending" | "approved" | "merged" | "rejected"; adminNote: string | null; createdAt: string;
@@ -48,8 +53,9 @@ export default function StockPage() {
   const { currency } = useCountryConfig();
 
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
-  // Brand + price the pharmacy has entered for each ticked composition.
-  const [entries, setEntries] = useState<Map<string, Entry>>(new Map());
+  // Brand + price listings the pharmacy has entered, per ticked composition —
+  // more than one listing per composition is normal now.
+  const [entries, setEntries] = useState<Map<string, Entry[]>>(new Map());
   const [savedSnapshot, setSavedSnapshot] = useState("[]");
   const [matchInfo, setMatchInfo] = useState<Map<string, Match>>(new Map());
   const [loading, setLoading] = useState(true);
@@ -87,8 +93,12 @@ export default function StockPage() {
 
   useEffect(() => { if (role === "lab") router.replace("/dashboard/inventory"); }, [role, router]);
 
-  const snapshotOf = (map: Map<string, Entry>) =>
-    JSON.stringify([...map.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([id, e]) => [id, e.brandName.trim(), e.price.trim(), e.packSize.trim()]));
+  const snapshotOf = (map: Map<string, Entry[]>) =>
+    JSON.stringify(
+      [...map.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([id, rows]) => [id, rows.map((e) => [e.listingId ?? "", e.brandName.trim(), e.price.trim(), e.packSize.trim()])])
+    );
 
   const load = useCallback(async () => {
     setLoadError("");
@@ -97,8 +107,17 @@ export default function StockPage() {
       if (!cRes.ok) throw new Error(`Couldn't load the medicine list (${cRes.status}).`);
       const items: CatalogItem[] = (await cRes.json()).medicines ?? [];
       setCatalog(items);
-      const map = new Map<string, Entry>();
-      items.filter((m) => m.selected).forEach((m) => map.set(m.id, { brandName: m.brandName ?? "", price: m.price !== null ? String(m.price) : "", packSize: m.numberOfTablets ?? "" }));
+      const map = new Map<string, Entry[]>();
+      items.filter((m) => m.selected).forEach((m) => map.set(
+        m.id,
+        m.listings.map((l) => ({
+          clientKey: newClientKey(),
+          listingId: l.listingId ?? undefined,
+          brandName: l.brandName ?? "",
+          price: l.price !== null ? String(l.price) : "",
+          packSize: l.numberOfTablets ?? "",
+        }))
+      ));
       setEntries(map);
       setSavedSnapshot(snapshotOf(map));
       if (rRes.ok) setRequests((await rRes.json()).requests ?? []);
@@ -111,7 +130,12 @@ export default function StockPage() {
   useEffect(() => { load(); }, [load]);
 
   const dirty = useMemo(() => snapshotOf(entries) !== savedSnapshot, [entries, savedSnapshot]);
-  const missingPrice = useMemo(() => [...entries.entries()].filter(([, e]) => !validPrice(e.price)).map(([id]) => id), [entries]);
+  // A "ref" for an invalid row: its listingId if saved, else its catalogId (a
+  // new, unsaved listing has no listingId yet to tell it apart from a sibling).
+  const missingPrice = useMemo(
+    () => [...entries.entries()].flatMap(([id, rows]) => rows.filter((e) => !validPrice(e.price)).map((e) => e.listingId ?? id)),
+    [entries]
+  );
 
   // Warn before leaving with changes that aren't saved yet.
   useEffect(() => {
@@ -124,33 +148,53 @@ export default function StockPage() {
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
     return catalog.filter((m) => {
-      const ticked = entries.has(m.id);
+      const rows = entries.get(m.id);
+      const ticked = !!rows?.length;
       if (view === "ticked" && !ticked) return false;
       if (view === "unticked" && ticked) return false;
       if (view === "review" && matchInfo.get(m.id) !== "fuzzy") return false;
-      if (view === "noprice" && !(ticked && missingPrice.includes(m.id))) return false;
-      return !q || `${m.name} ${m.strength ?? ""} ${m.form ?? ""} ${m.category} ${entries.get(m.id)?.brandName ?? ""}`.toLowerCase().includes(q);
+      if (view === "noprice" && !(ticked && rows!.some((e) => missingPrice.includes(e.listingId ?? m.id)))) return false;
+      const brands = rows?.map((e) => e.brandName).join(" ") ?? "";
+      return !q || `${m.name} ${m.strength ?? ""} ${m.form ?? ""} ${m.category} ${brands}`.toLowerCase().includes(q);
     });
   }, [catalog, search, view, entries, matchInfo, missingPrice]);
 
+  // Tick a never-ticked composition (one blank listing) / untick one entirely
+  // (removes every listing it has).
   function toggle(id: string) {
     setEntries((prev) => {
       const next = new Map(prev);
-      if (next.has(id)) next.delete(id); else next.set(id, blankEntry());
+      if (next.has(id)) next.delete(id); else next.set(id, [blankEntry()]);
       return next;
     });
   }
-  function setEntry(id: string, patch: Partial<Entry>) {
+  function addListing(id: string) {
     setEntries((prev) => {
       const next = new Map(prev);
-      next.set(id, { ...(prev.get(id) ?? blankEntry()), ...patch });
+      next.set(id, [...(prev.get(id) ?? []), blankEntry()]);
+      return next;
+    });
+  }
+  // Removing the last listing of a composition unticks it, same as the checkbox.
+  function removeListing(id: string, clientKey: string) {
+    setEntries((prev) => {
+      const next = new Map(prev);
+      const rows = (prev.get(id) ?? []).filter((e) => e.clientKey !== clientKey);
+      if (rows.length) next.set(id, rows); else next.delete(id);
+      return next;
+    });
+  }
+  function setEntry(id: string, clientKey: string, patch: Partial<Entry>) {
+    setEntries((prev) => {
+      const next = new Map(prev);
+      next.set(id, (prev.get(id) ?? []).map((e) => (e.clientKey === clientKey ? { ...e, ...patch } : e)));
       return next;
     });
   }
   function setShown(on: boolean) {
     setEntries((prev) => {
       const next = new Map(prev);
-      shown.forEach((m) => { if (on) { if (!next.has(m.id)) next.set(m.id, blankEntry()); } else next.delete(m.id); });
+      shown.forEach((m) => { if (on) { if (!next.has(m.id)) next.set(m.id, [blankEntry()]); } else next.delete(m.id); });
       return next;
     });
   }
@@ -194,14 +238,17 @@ export default function StockPage() {
         // An exact match elsewhere in the file outranks a fuzzy one.
         if (info.get(m.catalogId) !== "exact") info.set(m.catalogId, m.match);
         const comp = byId.get(m.catalogId);
-        const existing = nextEntries.get(m.catalogId);
         // What the file calls it is this pharmacy's brand (unless it is just the composition name).
         const brand = comp ? brandFromRowName(m.row.name, comp.name) : "";
-        nextEntries.set(m.catalogId, {
-          brandName: existing?.brandName || brand,
-          price: existing?.price || (typeof m.row.price === "number" ? String(m.row.price) : ""),
-          packSize: existing?.packSize || (m.row.packSize ?? ""),
-        });
+        const price = typeof m.row.price === "number" ? String(m.row.price) : "";
+        const packSize = m.row.packSize ?? "";
+        const rows = [...(nextEntries.get(m.catalogId) ?? [])];
+        // The same brand matched again (e.g. the file lists it twice, or a
+        // re-upload) updates that listing; a different brand is a new one.
+        const idx = rows.findIndex((e) => e.brandName.trim().toLowerCase() === brand.trim().toLowerCase());
+        if (idx >= 0) rows[idx] = { ...rows[idx], price: rows[idx].price || price, packSize: rows[idx].packSize || packSize };
+        else rows.push({ ...blankEntry(), brandName: brand, price, packSize });
+        nextEntries.set(m.catalogId, rows);
       }
       setMatchInfo(info);
       setEntries(nextEntries);
@@ -209,7 +256,7 @@ export default function StockPage() {
       setUnmatched(missing);
       setToRequest(new Set(missing.map((_, i) => i)));
       const fuzzy = (data.matched as { match: Match }[]).filter((m) => m.match === "fuzzy").length;
-      const noPrice = [...nextEntries.values()].filter((e) => !validPrice(e.price)).length;
+      const noPrice = [...nextEntries.values()].flat().filter((e) => !validPrice(e.price)).length;
       setUploadMsg({
         type: "ok",
         text:
@@ -314,16 +361,16 @@ export default function StockPage() {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          items: [...entries.entries()].map(([catalogId, e]) => ({
-            catalogId, brandName: e.brandName.trim() || null, price: Number(e.price), numberOfTablets: e.packSize.trim() || null,
-          })),
+          items: [...entries.entries()].flatMap(([catalogId, rows]) => rows.map((e) => ({
+            catalogId, listingId: e.listingId, brandName: e.brandName.trim() || null, price: Number(e.price), numberOfTablets: e.packSize.trim() || null,
+          }))),
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Couldn't save.");
-      setSavedSnapshot(snapshotOf(entries));
       setMatchInfo(new Map());
       setSaveMsg({ type: "ok", text: `Saved. You stock ${entries.size} medicines (${data.added} added, ${data.removed} removed).` });
+      await load();
     } catch (e: any) {
       setSaveMsg({ type: "error", text: e.message });
     } finally {
@@ -459,46 +506,71 @@ export default function StockPage() {
                   <th className="pb-3 w-10" />
                   <th className="pb-3">Composition</th>
                   <th className="pb-3">Form</th>
-                  <th className="pb-3 w-48">Your brand</th>
+                  <th className="pb-3 w-48">Brand</th>
                   <th className="pb-3 w-32">Pack size</th>
-                  <th className="pb-3 w-32 text-right">Your price ({currency.symbol})</th>
+                  <th className="pb-3 w-32 text-right">Price ({currency.symbol})</th>
+                  <th className="pb-3 w-8" />
                 </tr>
               </thead>
               <tbody>
                 {shown.map((m) => {
-                  const entry = entries.get(m.id);
+                  const rows = entries.get(m.id) ?? [];
                   const info = matchInfo.get(m.id);
-                  const priceBad = !!entry && !validPrice(entry.price);
+                  const rowClass = `border-b border-[#F7F8FA] ${info === "fuzzy" ? "bg-amber-50/40" : ""}`;
+                  const nameCell = (rowSpan: number) => (
+                    <td className="py-2.5 text-[13px] text-[#383F45] font-medium cursor-pointer align-top" rowSpan={rowSpan} onClick={() => toggle(m.id)}>
+                      {label(m)}
+                      {m.requiresPrescription && <span className="ml-2 text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-100 rounded-full px-2 py-0.5">Rx</span>}
+                      {info === "exact" && <span className="ml-2 text-[10px] font-medium text-green-700 bg-green-50 border border-green-100 rounded-full px-2 py-0.5">Matched from your file</span>}
+                      {info === "fuzzy" && <span className="ml-2 text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-100 rounded-full px-2 py-0.5">Check this</span>}
+                    </td>
+                  );
+                  const formCell = (rowSpan: number) => <td className="py-2.5 text-[12px] text-[#676E76] align-top" rowSpan={rowSpan}>{m.form ?? "—"}</td>;
+                  if (!rows.length) {
+                    return (
+                      <tr key={m.id} className={rowClass}>
+                        <td className="py-2.5"><input type="checkbox" checked={false} onChange={() => toggle(m.id)} /></td>
+                        {nameCell(1)}
+                        {formCell(1)}
+                        <td className="py-2.5 pr-3" colSpan={4}><span className="text-[12px] text-[#C0C6CF]">—</span></td>
+                      </tr>
+                    );
+                  }
                   return (
-                    <tr key={m.id} className={`border-b border-[#F7F8FA] ${info === "fuzzy" ? "bg-amber-50/40" : ""}`}>
-                      <td className="py-2.5"><input type="checkbox" checked={!!entry} onChange={() => toggle(m.id)} /></td>
-                      <td className="py-2.5 text-[13px] text-[#383F45] font-medium cursor-pointer" onClick={() => toggle(m.id)}>
-                        {label(m)}
-                        {m.requiresPrescription && <span className="ml-2 text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-100 rounded-full px-2 py-0.5">Rx</span>}
-                        {info === "exact" && <span className="ml-2 text-[10px] font-medium text-green-700 bg-green-50 border border-green-100 rounded-full px-2 py-0.5">Matched from your file</span>}
-                        {info === "fuzzy" && <span className="ml-2 text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-100 rounded-full px-2 py-0.5">Check this</span>}
-                      </td>
-                      <td className="py-2.5 text-[12px] text-[#676E76]">{m.form ?? "—"}</td>
-                      <td className="py-2.5 pr-3">
-                        {entry ? (
-                          <input type="text" placeholder="e.g. Panadol (optional)" value={entry.brandName}
-                            onChange={(e) => setEntry(m.id, { brandName: e.target.value })} className={cellInput} />
-                        ) : <span className="text-[12px] text-[#C0C6CF]">—</span>}
-                      </td>
-                      <td className="py-2.5 pr-3">
-                        {entry ? (
-                          <input type="text" placeholder="e.g. 10 Tablets" value={entry.packSize}
-                            onChange={(e) => setEntry(m.id, { packSize: e.target.value })} className={cellInput} />
-                        ) : <span className="text-[12px] text-[#C0C6CF]">—</span>}
-                      </td>
-                      <td className="py-2.5">
-                        {entry ? (
-                          <input type="text" inputMode="decimal" placeholder="Price" value={entry.price}
-                            onChange={(e) => setEntry(m.id, { price: e.target.value })}
-                            className={`${cellInput} text-right ${priceBad ? "border-red-300" : ""}`} />
-                        ) : <span className="text-[12px] text-[#C0C6CF] block text-right">—</span>}
-                      </td>
-                    </tr>
+                    <Fragment key={m.id}>
+                      {rows.map((entry, i) => {
+                        const priceBad = !validPrice(entry.price);
+                        return (
+                          <tr key={entry.clientKey} className={rowClass}>
+                            {i === 0 && <td className="py-2.5 align-top" rowSpan={rows.length + 1}><input type="checkbox" checked onChange={() => toggle(m.id)} /></td>}
+                            {i === 0 && nameCell(rows.length + 1)}
+                            {i === 0 && formCell(rows.length + 1)}
+                            <td className="py-2.5 pr-3">
+                              <input type="text" placeholder="e.g. Panadol (optional)" value={entry.brandName}
+                                onChange={(e) => setEntry(m.id, entry.clientKey, { brandName: e.target.value })} className={cellInput} />
+                            </td>
+                            <td className="py-2.5 pr-3">
+                              <input type="text" placeholder="e.g. 10 Tablets" value={entry.packSize}
+                                onChange={(e) => setEntry(m.id, entry.clientKey, { packSize: e.target.value })} className={cellInput} />
+                            </td>
+                            <td className="py-2.5">
+                              <input type="text" inputMode="decimal" placeholder="Price" value={entry.price}
+                                onChange={(e) => setEntry(m.id, entry.clientKey, { price: e.target.value })}
+                                className={`${cellInput} text-right ${priceBad ? "border-red-300" : ""}`} />
+                            </td>
+                            <td className="py-2.5 text-center">
+                              <button type="button" onClick={() => removeListing(m.id, entry.clientKey)} title="Remove this brand"
+                                className="text-[#C0C6CF] hover:text-red-500 text-[16px] leading-none">×</button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      <tr className={rowClass}>
+                        <td colSpan={4} className="py-2 pl-9">
+                          <button type="button" onClick={() => addListing(m.id)} className="text-[12px] text-[#5476FC] hover:underline">+ Add another brand</button>
+                        </td>
+                      </tr>
+                    </Fragment>
                   );
                 })}
               </tbody>
