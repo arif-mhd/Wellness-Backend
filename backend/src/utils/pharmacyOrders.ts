@@ -15,7 +15,21 @@ export interface OrderItemInput {
 // patient's uploaded prescription before anything from it is dispensed.
 // Every item a pharmacy holds in a shop order waits together when any one of
 // them is prescription-only, so a single delivery never goes out half-reviewed.
-export type OrderItemStatus = "prescription_review" | "confirmed" | "shipped" | "delivered" | "cancelled";
+//
+// Delivery tracking is a plain forward-only sequence once confirmed:
+// accepted -> packed -> out_for_delivery -> delivered, or failed at any point
+// after being accepted. "shipped" is kept only so an older order already in
+// that state still reads sensibly — nothing can be set to it any more.
+export type OrderItemStatus =
+  | "prescription_review"
+  | "confirmed"
+  | "accepted"
+  | "packed"
+  | "out_for_delivery"
+  | "shipped"
+  | "delivered"
+  | "failed"
+  | "cancelled";
 
 export interface ValidatedOrderItem {
   medicine_id: string;
@@ -30,6 +44,8 @@ export interface ValidatedOrderItem {
   status: OrderItemStatus;
   /** Set when the pharmacy cancels this item after rejecting the prescription. */
   cancelReason?: string | null;
+  /** Set when the pharmacy marks delivery as failed — why it couldn't be delivered. */
+  failReason?: string | null;
 }
 
 export type ValidateItemsResult =

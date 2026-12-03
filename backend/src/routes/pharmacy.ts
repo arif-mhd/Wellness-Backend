@@ -814,15 +814,32 @@ router.get("/orders", requireRole("pharmacy"), async (req: SessionRequest, res: 
 // co-seller's items in the same shared order are untouched. The order's own
 // top-level status is then recomputed from ALL items (not just this
 // pharmacy's), so it reflects "partial" the moment sellers diverge.
+// Forward-only delivery sequence. "shipped" is deliberately absent as a key's
+// value here — no request can move an order INTO it any more — but it's kept
+// as a key so an older order already sitting at "shipped" can still reach
+// "delivered" through this route.
+const NEXT_STATUS: Record<string, string[]> = {
+  confirmed: ["accepted"],
+  accepted: ["packed", "failed"],
+  packed: ["out_for_delivery", "failed"],
+  out_for_delivery: ["delivered", "failed"],
+  shipped: ["delivered"],
+};
+
 router.patch("/orders/:orderId/status", requireRole("pharmacy"), async (req: SessionRequest, res: Response) => {
   try {
     const pharmacyId = req.session!.getUserId();
     const { orderId } = req.params;
     const { status } = req.body;
+    const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 500) : "";
 
-    const allowed = ["shipped", "delivered"];
+    const allowed = [...new Set(Object.values(NEXT_STATUS).flat())];
     if (!allowed.includes(status)) {
       res.status(400).json({ error: `status must be one of: ${allowed.join(", ")}` });
+      return;
+    }
+    if (status === "failed" && !reason) {
+      res.status(400).json({ error: "Please give a reason the delivery failed." });
       return;
     }
 
@@ -849,15 +866,29 @@ router.patch("/orders/:orderId/status", requireRole("pharmacy"), async (req: Ses
       return;
     }
 
-    // Nothing ships before the prescription has been reviewed.
+    // Nothing moves before the prescription has been reviewed.
     if (order.items.some((i: any) => i.pharmacyId === pharmacyId && i.status === "prescription_review")) {
-      res.status(400).json({ error: "Review the patient's prescription before shipping this order." });
+      res.status(400).json({ error: "Review the patient's prescription before progressing this order." });
+      return;
+    }
+
+    const myLiveItems = (order.items ?? []).filter((i: any) => i.pharmacyId === pharmacyId && i.status !== "cancelled");
+    if (!myLiveItems.length) {
+      res.status(400).json({ error: "This pharmacy has no active items on this order." });
+      return;
+    }
+    const currentStatus = computeAggregateOrderStatus(myLiveItems);
+    const nextAllowed = NEXT_STATUS[currentStatus] ?? [];
+    if (!nextAllowed.includes(status)) {
+      res.status(400).json({ error: `Order is currently "${currentStatus}" — cannot move it to "${status}".` });
       return;
     }
 
     // Items cancelled (e.g. after a rejected prescription) stay cancelled.
     const updatedItems = (order.items ?? []).map((i: any) =>
-      i.pharmacyId === pharmacyId && i.status !== "cancelled" ? { ...i, status } : i
+      i.pharmacyId === pharmacyId && i.status !== "cancelled"
+        ? { ...i, status, ...(status === "failed" ? { failReason: reason } : {}) }
+        : i
     );
     const updated = {
       ...order,
@@ -872,11 +903,21 @@ router.patch("/orders/:orderId/status", requireRole("pharmacy"), async (req: Ses
       const { resource: pharmacy } = await pharmaciesContainer.item(pharmacyId, pharmacyId).read();
       const pName = pharmacy?.pharmacyName ?? "A pharmacy";
 
+      const STATUS_LABELS: Record<string, string> = {
+        accepted: "Accepted",
+        packed: "Packed",
+        out_for_delivery: "Out for Delivery",
+        delivered: "Delivered",
+        failed: "Delivery Failed",
+      };
+
       await notificationsContainer.items.upsert({
         id: crypto.randomUUID(),
         patientId: order.patientId,
-        title: `Medicine Order ${status === 'shipped' ? 'Shipped' : 'Delivered'}`,
-        body: `Your order from ${pName} has been marked as ${status}.`,
+        title: `Medicine Order ${STATUS_LABELS[status] ?? status}`,
+        body: status === "failed"
+          ? `Your order from ${pName} could not be delivered: ${reason}`
+          : `Your order from ${pName} has been marked as ${status}.`,
         type: "system",
         read: false,
         createdAt: new Date().toISOString()
