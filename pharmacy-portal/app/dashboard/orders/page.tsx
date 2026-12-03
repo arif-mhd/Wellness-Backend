@@ -15,6 +15,7 @@ interface OrderItem {
   requires_prescription?: boolean;
   status?: string;
   cancelReason?: string | null;
+  failReason?: string | null;
 }
 
 interface PrescriptionReview {
@@ -37,15 +38,31 @@ interface Order {
 
 const ORDER_STATUS_STYLE: Record<string, string> = {
   prescription_review: "bg-amber-50 text-amber-700 border-amber-100",
-  confirmed: "bg-blue-50 text-blue-700 border-blue-100",
-  shipped:   "bg-indigo-50 text-indigo-700 border-indigo-100",
-  delivered: "bg-green-50 text-green-700 border-green-100",
-  cancelled: "bg-gray-100 text-gray-500 border-gray-200",
-  partial:   "bg-purple-50 text-purple-700 border-purple-100",
+  confirmed:        "bg-blue-50 text-blue-700 border-blue-100",
+  accepted:         "bg-cyan-50 text-cyan-700 border-cyan-100",
+  packed:           "bg-indigo-50 text-indigo-700 border-indigo-100",
+  out_for_delivery: "bg-indigo-50 text-indigo-700 border-indigo-100",
+  shipped:          "bg-indigo-50 text-indigo-700 border-indigo-100",
+  delivered:        "bg-green-50 text-green-700 border-green-100",
+  failed:           "bg-red-50 text-red-600 border-red-100",
+  cancelled:        "bg-gray-100 text-gray-500 border-gray-200",
+  partial:          "bg-purple-50 text-purple-700 border-purple-100",
+};
+
+// Forward-only, mirrors the backend's own NEXT_STATUS map. "shipped" (a
+// pre-existing order already at that status) still has a way forward to
+// "delivered"; nothing new can ever be set to "shipped" again.
+const NEXT_ORDER_STATUS: Record<string, { next: string; label: string } | undefined> = {
+  confirmed:        { next: "accepted",         label: "Accept Order" },
+  accepted:         { next: "packed",           label: "Mark Packed" },
+  packed:           { next: "out_for_delivery", label: "Mark Out for Delivery" },
+  out_for_delivery: { next: "delivered",        label: "Mark Delivered" },
+  shipped:          { next: "delivered",        label: "Mark Delivered" },
 };
 
 function orderStatusLabel(s: string) {
   if (s === "prescription_review") return "Prescription Review";
+  if (s === "out_for_delivery") return "Out for Delivery";
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
@@ -152,6 +169,12 @@ export default function OrdersPage() {
   const [reviewError, setReviewError] = useState("");
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
 
+  // "Mark delivery failed" modal
+  const [failingOrder, setFailingOrder] = useState<Order | null>(null);
+  const [failReason, setFailReason] = useState("");
+  const [failError, setFailError] = useState("");
+  const [failSubmitting, setFailSubmitting] = useState(false);
+
   const load = useCallback(async () => {
     try {
       if (isLab) {
@@ -176,25 +199,61 @@ export default function OrdersPage() {
     load();
   }, [load]);
 
-  const updateStatus = async (orderId: string, newStatus: string) => {
+  const updateStatus = async (orderId: string, newStatus: string, reason?: string) => {
     setUpdating(orderId);
     setOrderError("");
     try {
       const res = await apiFetch(`/api/pharmacy/orders/${orderId}/status`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: newStatus }),
+        body: JSON.stringify({ status: newStatus, ...(reason ? { reason } : {}) }),
       });
       if (res.ok) {
         await load();
-      } else {
-        const err = await res.json().catch(() => ({}));
-        setOrderError(err.error ?? "Couldn't update order status.");
+        return true;
       }
+      const err = await res.json().catch(() => ({}));
+      setOrderError(err.error ?? "Couldn't update order status.");
+      return false;
     } catch {
       setOrderError("Couldn't reach the server.");
+      return false;
     } finally {
       setUpdating(null);
+    }
+  };
+
+  const openFail = (order: Order) => {
+    setFailingOrder(order);
+    setFailReason("");
+    setFailError("");
+  };
+
+  const submitFail = async () => {
+    if (!failingOrder) return;
+    if (!failReason.trim()) {
+      setFailError("Tell the patient why the delivery failed.");
+      return;
+    }
+    setFailSubmitting(true);
+    setFailError("");
+    try {
+      const res = await apiFetch(`/api/pharmacy/orders/${failingOrder.id}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "failed", reason: failReason.trim() }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        setFailError(err.error ?? "Couldn't save this.");
+        return;
+      }
+      setFailingOrder(null);
+      await load();
+    } catch {
+      setFailError("Couldn't reach the server.");
+    } finally {
+      setFailSubmitting(false);
     }
   };
 
@@ -640,6 +699,9 @@ export default function OrdersPage() {
                         {order.myPrescriptionReview?.status === "rejected" && (
                           <span className="text-[10px] text-red-500">Prescription rejected: {order.myPrescriptionReview.reason}</span>
                         )}
+                        {order.status === "failed" && order.items.find((i) => i.failReason) && (
+                          <span className="text-[10px] text-red-500">Delivery failed: {order.items.find((i) => i.failReason)?.failReason}</span>
+                        )}
                       </div>
                     </td>
                     <td className="px-6 py-4 text-sm text-[#383F45]">
@@ -680,24 +742,30 @@ export default function OrdersPage() {
                           View prescription
                         </button>
                       )}
-                      {order.status === "confirmed" && (
-                        <button
-                          onClick={() => updateStatus(order.id, "shipped")}
-                          disabled={updating === order.id}
-                          className="px-3 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50 transition-colors"
-                        >
-                          {updating === order.id ? "Updating..." : "Mark Shipped"}
-                        </button>
-                      )}
-                      {order.status === "shipped" && (
-                        <button
-                          onClick={() => updateStatus(order.id, "delivered")}
-                          disabled={updating === order.id}
-                          className="px-3 py-1.5 text-xs font-medium text-white bg-green-600 rounded-lg hover:bg-green-700 disabled:opacity-50 transition-colors"
-                        >
-                          {updating === order.id ? "Updating..." : "Mark Delivered"}
-                        </button>
-                      )}
+                      {(() => {
+                        const action = NEXT_ORDER_STATUS[order.status];
+                        if (!action) return null;
+                        return (
+                          <div className="flex flex-col items-end gap-1.5">
+                            <button
+                              onClick={() => updateStatus(order.id, action.next)}
+                              disabled={updating === order.id}
+                              className={`px-3 py-1.5 text-xs font-medium text-white rounded-lg disabled:opacity-50 transition-colors ${action.next === "delivered" ? "bg-green-600 hover:bg-green-700" : "bg-blue-600 hover:bg-blue-700"}`}
+                            >
+                              {updating === order.id ? "Updating..." : action.label}
+                            </button>
+                            {action.next !== "delivered" && (
+                              <button
+                                onClick={() => openFail(order)}
+                                disabled={updating === order.id}
+                                className="text-[11px] text-[#F25252] hover:underline disabled:opacity-50"
+                              >
+                                Mark delivery failed
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
                   </tr>
                 ))}
@@ -816,6 +884,45 @@ export default function OrdersPage() {
                       : `You rejected this prescription${reviewOrder.myPrescriptionReview?.reason ? `: ${reviewOrder.myPrescriptionReview.reason}` : "."}`}
                   </p>
                 )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {failingOrder && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => !failSubmitting && setFailingOrder(null)}>
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md" onClick={(e) => e.stopPropagation()}>
+            <div className="px-6 py-4 border-b border-[#EBEEF5]">
+              <h2 className="text-lg text-[#24292E] font-medium">Mark delivery failed — Order #{failingOrder.id.slice(0, 8)}</h2>
+            </div>
+            <div className="p-6 flex flex-col gap-3">
+              <label className="block text-xs font-semibold text-[#676E76] uppercase tracking-wider">Reason for the patient *</label>
+              <textarea
+                value={failReason}
+                onChange={(e) => setFailReason(e.target.value)}
+                rows={3}
+                placeholder="e.g. Patient unreachable / incorrect address / item damaged in transit"
+                className="w-full px-3 py-2 bg-[#F5F7FB] rounded-xl text-sm text-[#24292E] border border-transparent focus:outline-none focus:border-[#5476FC]/50 focus:bg-white resize-none"
+              />
+              {failError && (
+                <div className="px-3 py-2 bg-[#FEE2E2] border border-[#FCA5A5] rounded-xl text-xs text-[#F25252]">{failError}</div>
+              )}
+              <div className="flex flex-col gap-2 mt-2">
+                <button
+                  onClick={submitFail}
+                  disabled={failSubmitting}
+                  className="w-full py-2.5 text-sm font-medium text-white bg-[#F25252] rounded-xl hover:bg-red-600 disabled:opacity-50"
+                >
+                  {failSubmitting ? "Saving..." : "Confirm delivery failed"}
+                </button>
+                <button
+                  onClick={() => setFailingOrder(null)}
+                  disabled={failSubmitting}
+                  className="w-full py-2.5 text-sm font-medium text-[#676E76] rounded-xl hover:bg-[#F8FAFC]"
+                >
+                  Cancel
+                </button>
               </div>
             </div>
           </div>
