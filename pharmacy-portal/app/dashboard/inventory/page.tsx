@@ -18,8 +18,17 @@ interface Product {
   expiryDate?: string;
   manufacturer?: string;
   strength?: string;
+  genericName?: string | null;
   flagged?: boolean;
   flagReason?: string | null;
+}
+
+/** The composition this product is — its generic name and strength, the way
+ *  the catalogue identifies it — distinct from `category`, which is just a
+ *  broad shelf bucket like "Vitamins and Minerals". */
+function compositionLabel(p: { genericName?: string | null; strength?: string }): string | null {
+  const parts = [p.genericName?.trim(), p.strength?.trim()].filter((v): v is string => !!v);
+  return parts.length ? parts.join(" ") : null;
 }
 
 interface LabTest {
@@ -313,7 +322,7 @@ function InventoryContent() {
 
               <div className="p-5 flex flex-col flex-1">
                 <p className="font-medium text-[#24292E] truncate text-sm" title={product.name}>{product.name}</p>
-                <p className="text-[11px] text-[#676E76] mt-0.5 uppercase tracking-wider">{product.category}</p>
+                <p className="text-[11px] text-[#676E76] mt-0.5 uppercase tracking-wider">{compositionLabel(product) ?? product.category}</p>
 
                 <div className="mt-3 mb-1">
                   <span className="text-lg font-semibold text-[#5476FC]">{formatCurrency(Number(product.price ?? 0).toFixed(2), currency)}</span>

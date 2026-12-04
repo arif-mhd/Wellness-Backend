@@ -63,6 +63,7 @@ export default function StockPage() {
 
   const [search, setSearch] = useState("");
   const [view, setView] = useState<"all" | "ticked" | "unticked" | "review" | "noprice">("all");
+  const [categoryFilter, setCategoryFilter] = useState("all");
 
   const [uploading, setUploading] = useState(false);
   const [uploadMsg, setUploadMsg] = useState<{ type: "ok" | "error"; text: string } | null>(null);
@@ -145,9 +146,15 @@ export default function StockPage() {
     return () => window.removeEventListener("beforeunload", h);
   }, [dirty]);
 
+  const categories = useMemo(
+    () => [...new Set(catalog.map((m) => m.category).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    [catalog]
+  );
+
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
     return catalog.filter((m) => {
+      if (categoryFilter !== "all" && m.category !== categoryFilter) return false;
       const rows = entries.get(m.id);
       const ticked = !!rows?.length;
       if (view === "ticked" && !ticked) return false;
@@ -157,7 +164,7 @@ export default function StockPage() {
       const brands = rows?.map((e) => e.brandName).join(" ") ?? "";
       return !q || `${m.name} ${m.strength ?? ""} ${m.form ?? ""} ${m.category} ${brands}`.toLowerCase().includes(q);
     });
-  }, [catalog, search, view, entries, matchInfo, missingPrice]);
+  }, [catalog, search, view, categoryFilter, entries, matchInfo, missingPrice]);
 
   // Tick a never-ticked composition (one blank listing) / untick one entirely
   // (removes every listing it has).
@@ -478,8 +485,13 @@ export default function StockPage() {
       {/* Checklist */}
       <div className={card}>
         <div className="flex flex-wrap items-center gap-3 mb-4">
-          <input type="text" placeholder="Search compositions or brands…" value={search} onChange={(e) => setSearch(e.target.value)}
+          <input type="text" placeholder="Search compositions, brands or categories…" value={search} onChange={(e) => setSearch(e.target.value)}
             className="flex-1 min-w-[220px] px-4 py-2.5 rounded-lg border border-[#EBEEF5] text-[13px] focus:outline-none focus:ring-2 focus:ring-blue-100" />
+          <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}
+            className="px-3 py-2.5 rounded-lg border border-[#EBEEF5] text-[13px] bg-white">
+            <option value="all">All categories</option>
+            {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
           <select value={view} onChange={(e) => setView(e.target.value as any)}
             className="px-3 py-2.5 rounded-lg border border-[#EBEEF5] text-[13px] bg-white">
             <option value="all">All compositions</option>

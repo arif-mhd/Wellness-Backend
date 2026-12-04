@@ -511,6 +511,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
               <div className="bg-white rounded-xl border border-[#EBEEF5] shadow-sm p-6 transition-all hover:border-gray-300">
                 <h3 className="font-semibold text-[#24292E] text-[18px] tracking-[-0.36px] mb-5 border-b border-[#EBEEF5] pb-3">Product Details</h3>
                 <div className="space-y-1">
+                  <DetailRow label="Composition" value={product?.genericName ? `${product.genericName}${product.strength ? " " + product.strength : ""}` : undefined} />
                   <DetailRow label="Category" value={product?.category} />
                   {product?.requiresPrescription != null && (
                     <DetailRow
@@ -529,22 +530,6 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                     <p className="text-[13px] text-[#383F45] leading-relaxed">{product.description}</p>
                   </div>
                 )}
-              </div>
-
-              {/* Batch & stock details */}
-              <div className="bg-white rounded-xl border border-[#EBEEF5] shadow-sm p-6 transition-all hover:border-gray-300">
-                <h3 className="font-semibold text-[#24292E] text-[18px] tracking-[-0.36px] mb-5 border-b border-[#EBEEF5] pb-3">Stock & Batch</h3>
-                <div className="space-y-1">
-                  <DetailRow label="Batch Number" value={product?.batchNumber} />
-                  <DetailRow
-                    label="Expiry Date"
-                    value={
-                      product?.expiryDate
-                        ? new Date(product.expiryDate).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
-                        : undefined
-                    }
-                  />
-                </div>
               </div>
             </>
           )}
@@ -694,22 +679,6 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                 <input type="number" min="0" step="0.01" value={editing.priceText ?? ""}
                   onChange={e => setEditing(prev => prev ? { ...prev, priceText: e.target.value } : prev)}
                   className="w-full h-11 px-4 bg-[#F5F7FB] rounded-xl text-sm text-[#24292E] border border-transparent focus:outline-none focus:border-[#5476FC]/50 focus:bg-white transition-all" />
-              </div>
-
-              {/* Batch & stock */}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-[#676E76] uppercase tracking-wider mb-1.5">Batch Number</label>
-                  <input value={editing.batchNumber ?? ""} onChange={e => setEditing(prev => prev ? { ...prev, batchNumber: e.target.value } : prev)}
-                    placeholder="BATCH-001"
-                    className="w-full h-11 px-4 bg-[#F5F7FB] rounded-xl text-sm text-[#24292E] border border-transparent focus:outline-none focus:border-[#5476FC]/50 focus:bg-white transition-all" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#676E76] uppercase tracking-wider mb-1.5">Expiry Date</label>
-                  <input type="date" max="9999-12-31" value={editing.expiryDate ?? ""}
-                    onChange={e => setEditing(prev => prev ? { ...prev, expiryDate: e.target.value } : prev)}
-                    className="w-full h-11 px-4 bg-[#F5F7FB] rounded-xl text-sm text-[#24292E] border border-transparent focus:outline-none focus:border-[#5476FC]/50 focus:bg-white transition-all" />
-                </div>
               </div>
 
               {/* Availability toggle */}
