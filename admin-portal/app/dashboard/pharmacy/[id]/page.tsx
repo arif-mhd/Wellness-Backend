@@ -60,10 +60,18 @@ interface Product {
   status: "pending_approval" | "approved" | "rejected";
   createdAt: string;
   requiresPrescription?: boolean;
-  batchNumber?: string;
-  expiryDate?: string;
+  strength?: string;
+  genericName?: string | null;
   flagged?: boolean;
   flagReason?: string | null;
+}
+
+/** The composition this product is — its generic name and strength, the way
+ *  the catalogue identifies it — distinct from `category`, which is just a
+ *  broad shelf bucket like "Vitamins and Minerals". */
+function compositionLabel(p: { genericName?: string | null; strength?: string }): string | null {
+  const parts = [p.genericName?.trim(), p.strength?.trim()].filter((v): v is string => !!v);
+  return parts.length ? parts.join(" ") : null;
 }
 
 interface Document {
@@ -139,7 +147,7 @@ export default function PharmacyProfilePage({ params }: { params: Promise<{ id: 
   const [addProductError, setAddProductError] = useState("");
   const emptyProductForm = () => ({
     name: "", description: "", category: "", price: "", inStock: true,
-    manufacturer: "", strength: "", batchNumber: "", expiryDate: "",
+    manufacturer: "", strength: "", genericName: "",
     requiresPrescription: false,
   });
   const [productForm, setProductForm] = useState(emptyProductForm());
@@ -213,8 +221,7 @@ export default function PharmacyProfilePage({ params }: { params: Promise<{ id: 
           requiresPrescription: productForm.requiresPrescription,
           manufacturer:         productForm.manufacturer || null,
           strength:             productForm.strength || null,
-          batchNumber:          productForm.batchNumber || null,
-          expiryDate:           productForm.expiryDate || null,
+          genericName:          productForm.genericName || null,
         }),
       });
       if (res.ok) {
@@ -498,12 +505,7 @@ export default function PharmacyProfilePage({ params }: { params: Promise<{ id: 
                         <thead className="hidden lg:table-header-group">
                           <tr className="border-b border-slate-100 text-[12px] font-semibold text-slate-800 tracking-wider">
                             <th className="pb-4 pt-1 font-semibold pl-2">Medicine Name</th>
-                            <th className="pb-4 pt-1 font-semibold">Batch No.</th>
-                            <th className="pb-4 pt-1 font-semibold">
-                              <div className="flex items-center gap-2 cursor-pointer hover:text-slate-600">
-                                Expiry Date <DoubleCaret />
-                              </div>
-                            </th>
+                            <th className="pb-4 pt-1 font-semibold">Composition</th>
                             <th className="pb-4 pt-1 font-semibold">
                               <div className="flex items-center gap-2 cursor-pointer hover:text-slate-600">
                                 Price (per unit) <DoubleCaret />
@@ -533,15 +535,11 @@ export default function PharmacyProfilePage({ params }: { params: Promise<{ id: 
                                       <span className="text-[10px] font-semibold bg-red-100 text-red-600 px-2 py-0.5 rounded-full">Flagged</span>
                                     )}
                                   </div>
-                                  <span className="text-[11px] text-slate-400">{item.category}</span>
-                                </td>
-                                <td className="block lg:table-cell py-2 lg:py-5 text-[12px] font-semibold text-slate-400 lg:px-0 px-2">
-                                  <div className="flex lg:hidden text-[10px] uppercase text-slate-400 font-semibold mb-1">Batch No.</div>
-                                  {item.batchNumber ?? "—"}
+                                  <span className="text-[11px] text-slate-400">{compositionLabel(item) ?? item.category}</span>
                                 </td>
                                 <td className="block lg:table-cell py-2 lg:py-5 text-[13px] font-medium text-slate-500 lg:px-0 px-2">
-                                  <div className="flex lg:hidden text-[10px] uppercase text-slate-400 font-semibold mb-1">Expiry Date</div>
-                                  {item.expiryDate ?? "—"}
+                                  <div className="flex lg:hidden text-[10px] uppercase text-slate-400 font-semibold mb-1">Composition</div>
+                                  {compositionLabel(item) ?? "—"}
                                 </td>
                                 <td className="block lg:table-cell py-2 lg:py-5 text-[13px] font-medium text-slate-500 lg:pl-4 px-2">
                                   <div className="flex lg:hidden text-[10px] uppercase text-slate-400 font-semibold mb-1">Price ({currencyForOrg(pharmacy?.tenantId).code})</div>
@@ -723,27 +721,15 @@ export default function PharmacyProfilePage({ params }: { params: Promise<{ id: 
                 />
               </div>
 
-              {/* Batch + Expiry */}
-              <div className="grid grid-cols-2 gap-4">
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Batch Number</label>
-                  <input
-                    value={productForm.batchNumber}
-                    onChange={e => setProductForm(p => ({ ...p, batchNumber: e.target.value }))}
-                    placeholder="e.g. BATCH-001"
-                    className="w-full px-4 py-3 rounded-xl border border-slate-100 bg-slate-50 text-[13px] font-semibold text-slate-800 placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-[#6A8BFF]/30 focus:border-[#6A8BFF] transition"
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Expiry Date</label>
-                  <input
-                    type="date"
-                    max="9999-12-31"
-                    value={productForm.expiryDate}
-                    onChange={e => setProductForm(p => ({ ...p, expiryDate: e.target.value }))}
-                    className="w-full px-4 py-3 rounded-xl border border-slate-100 bg-slate-50 text-[13px] font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#6A8BFF]/30 focus:border-[#6A8BFF] transition"
-                  />
-                </div>
+              {/* Composition */}
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Generic Name</label>
+                <input
+                  value={productForm.genericName}
+                  onChange={e => setProductForm(p => ({ ...p, genericName: e.target.value }))}
+                  placeholder="e.g. Paracetamol"
+                  className="w-full px-4 py-3 rounded-xl border border-slate-100 bg-slate-50 text-[13px] font-semibold text-slate-800 placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-[#6A8BFF]/30 focus:border-[#6A8BFF] transition"
+                />
               </div>
 
               {/* Availability toggle */}

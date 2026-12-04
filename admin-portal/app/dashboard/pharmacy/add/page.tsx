@@ -30,14 +30,13 @@ interface Product {
   inStock: boolean;
   manufacturer: string;
   strength: string;
-  batchNumber: string;
-  expiryDate: string;
+  genericName: string;
   requiresPrescription: boolean;
 }
 
 const emptyProduct = (): Product => ({
   name: "", description: "", category: "", price: "", inStock: true,
-  manufacturer: "", strength: "", batchNumber: "", expiryDate: "",
+  manufacturer: "", strength: "", genericName: "",
   requiresPrescription: false,
 });
 
@@ -151,8 +150,7 @@ export default function AddPharmacyPage() {
             requiresPrescription: p.requiresPrescription,
             manufacturer:         p.manufacturer || null,
             strength:             p.strength || null,
-            batchNumber:          p.batchNumber || null,
-            expiryDate:           p.expiryDate || null,
+            genericName:          p.genericName || null,
           }),
         });
         if (!res.ok) {
@@ -357,12 +355,8 @@ export default function AddPharmacyPage() {
                         <input type="number" min="0" step="0.01" name="price" value={activeProduct.price} onChange={e => handleProductChange(activeProductIdx, e)} placeholder="0.00" className={inputCls} />
                       </div>
                       <div className="flex flex-col gap-1.5">
-                        <label className={labelCls}>Batch Number</label>
-                        <input name="batchNumber" value={activeProduct.batchNumber} onChange={e => handleProductChange(activeProductIdx, e)} placeholder="e.g. BATCH-001" className={inputCls} />
-                      </div>
-                      <div className="flex flex-col gap-1.5">
-                        <label className={labelCls}>Expiry Date</label>
-                        <input type="date" max="9999-12-31" name="expiryDate" value={activeProduct.expiryDate} onChange={e => handleProductChange(activeProductIdx, e)} className={inputCls} />
+                        <label className={labelCls}>Generic Name</label>
+                        <input name="genericName" value={activeProduct.genericName} onChange={e => handleProductChange(activeProductIdx, e)} placeholder="e.g. Paracetamol" className={inputCls} />
                       </div>
                       <div className="sm:col-span-2 flex flex-col gap-1.5">
                         <label className={labelCls}>Description</label>
