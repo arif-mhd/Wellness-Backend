@@ -117,11 +117,18 @@ router.get("/central-catalogue", async (req: Request, res: Response) => {
 
     const { stock, pharmacyLocations } = await getStockOffers(orgId, catalog.map((m) => m.id));
 
+    // Only compositions at least one distributor has actually listed belong
+    // in patient browsing — a catalogue entry nobody has picked a brand/price
+    // for yet (e.g. seeded master data, or an admin-added product that was
+    // never linked to a distributor listing) isn't orderable, so it shouldn't
+    // appear here at all.
+    const stocked = catalog.filter((m) => (stock.get(m.id) ?? []).length > 0);
+
     // The patient picks a brand/price on the detail page (or a quick picker
     // here, when there's more than one), not an algorithm — so browsing no
     // longer needs a location at all: "in stock" means any distributor's
     // listing at all, and "price" is the cheapest of them.
-    const medicines = catalog.map((m) =>
+    const medicines = stocked.map((m) =>
       toPatientMedicine(m, catalogueSummary(m.id, stock), listingsForCatalogId(m.id, stock, pharmacyLocations, null))
     );
     res.json(medicines);
