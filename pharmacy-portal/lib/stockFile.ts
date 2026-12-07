@@ -22,14 +22,25 @@ export function brandFromRowName(rowName: string, compositionName: string): stri
   return brand.toLowerCase() === clean(compositionName).toLowerCase() ? "" : brand;
 }
 
-// "AED 12.50", "12,50", "1,200" -> number; anything else -> null.
+// "AED 12.50", "12,50", "1,200", "1.200,00" -> number; anything else -> null.
+// When both "." and "," appear, the one that comes last is the decimal mark and the other groups
+// thousands ("1.200,00" and "1,200.00" are both 1200). A lone comma followed by 1-2 digits is a
+// decimal comma ("12,50"); otherwise a comma groups thousands ("1,200").
 export function parsePriceCell(v: unknown): number | null {
   if (typeof v === "number") return Number.isFinite(v) && v >= 0 ? v : null;
   if (typeof v !== "string") return null;
   const t = v.replace(/[^0-9.,]/g, "");
   if (!t) return null;
-  // A lone comma followed by 1-2 digits is a decimal comma; otherwise commas group thousands.
-  const normalised = /^\d+,\d{1,2}$/.test(t) ? t.replace(",", ".") : t.replace(/,/g, "");
+  let normalised: string;
+  if (t.includes(".") && t.includes(",")) {
+    const decimal = t.lastIndexOf(".") > t.lastIndexOf(",") ? "." : ",";
+    const group = decimal === "." ? "," : ".";
+    normalised = t.split(group).join("").replace(decimal, ".");
+  } else if (/^\d+,\d{1,2}$/.test(t)) {
+    normalised = t.replace(",", ".");
+  } else {
+    normalised = t.replace(/,/g, "");
+  }
   const n = Number(normalised);
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
@@ -43,8 +54,25 @@ export function fileKind(file: { name: string; type: string }): FileKind {
   return "unsupported";
 }
 
+// Excel in many regions saves "CSV" with semicolons (or tabs) between columns, because
+// the comma is the decimal mark there. The separator is read off the header line:
+// whichever of , ; or a tab appears most outside quotes (a comma if none do).
+function detectDelimiter(src: string): string {
+  const counts: Record<string, number> = { ",": 0, ";": 0, "\t": 0 };
+  let inQuotes = false;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '"') inQuotes = !inQuotes;
+    else if (!inQuotes && (c === "\n" || c === "\r")) { if (Object.values(counts).some((n) => n > 0)) break; }
+    else if (!inQuotes && c in counts) counts[c]++;
+  }
+  const best = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+  return best[1] > 0 ? best[0] : ",";
+}
+
 export function parseCsv(text: string): string[][] {
-  const src = text.replace(/^﻿/, "");
+  const src = text.replace(/^\uFEFF/, "");
+  const delimiter = detectDelimiter(src);
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
@@ -56,7 +84,7 @@ export function parseCsv(text: string): string[][] {
         if (src[i + 1] === '"') { field += '"'; i++; } else inQuotes = false;
       } else field += c;
     } else if (c === '"') inQuotes = true;
-    else if (c === ",") { row.push(field); field = ""; }
+    else if (c === delimiter) { row.push(field); field = ""; }
     else if (c === "\n" || c === "\r") {
       if (c === "\r" && src[i + 1] === "\n") i++;
       row.push(field); field = "";
@@ -73,6 +101,15 @@ const NAME_HEADERS = ["name", "medicine", "medicinename", "drug", "drugname", "i
 const STRENGTH_HEADERS = ["strength", "dose", "dosage", "power"];
 const FORM_HEADERS = ["form", "dosageform", "type", "presentation"];
 const PACK_HEADERS = ["packsize", "pack", "unitsperpack", "tabletsperpack", "qtyperpack", "numberoftablets"];
+// Columns that are definitely not the medicine's name, so a header like "Item No" is never taken for it.
+const OTHER_HEADERS = new Set([
+  "qty", "quantity", "stock", "batch", "batchno", "batchnumber", "expiry", "expirydate", "sno", "srno", "no", "serial", "code",
+  "sku", "barcode", "manufacturer", "category", "total", "amount", "discount", "vat", "tax", "unit", "units", "uom",
+]);
+// Whole words that mark a name column when the header isn't exactly "name" ("Product Description", "Generic Name").
+// Words that make a header a number / code / count column rather than the medicine's name.
+const NOT_NAME_WORDS = ["no", "number", "code", "sr", "sl", "id", "qty", "quantity", "sku", "serial", "price", "amount", "total"];
+const NAME_WORDS = ["name", "medicine", "medicines", "drug", "item", "product", "description", "brand", "generic", "composition"];
 const PRICE_HEADERS = ["price", "sellingprice", "unitprice", "rate", "mrp", "priceaed", "retailprice"];
 
 // Turns a grid of cells (first row = headers) into medicine rows. Columns are
@@ -87,15 +124,36 @@ export function gridToStockRows(grid: unknown[][]): StockRow[] {
   const norm = (h: string) => h.toLowerCase().replace(/[^a-z]/g, "");
   const header = cells[0].map(norm);
   const find = (names: string[]) => header.findIndex((h) => names.includes(h));
-  let nameCol = find(NAME_HEADERS);
   const strengthCol = find(STRENGTH_HEADERS);
   const formCol = find(FORM_HEADERS);
   const priceCol = find(PRICE_HEADERS);
   const packCol = find(PACK_HEADERS);
+  const roleCols = new Set([strengthCol, formCol, priceCol, packCol].filter((c) => c >= 0));
 
-  let body = cells.slice(1);
+  // Find the name column: an exact header first, then a header containing a name word
+  // ("Product Description"). Whole words only, so a first data row such as "Brandex 5mg" is
+  // never mistaken for a header.
+  const headerWords = cells[0].map((h) => h.toLowerCase().split(/[^a-z]+/).filter(Boolean));
+  let nameCol = find(NAME_HEADERS);
   if (nameCol < 0) {
-    // No recognisable header: treat everything as data, name in the first column.
+    nameCol = headerWords.findIndex(
+      (words, i) =>
+        !roleCols.has(i) &&
+        !OTHER_HEADERS.has(header[i]) &&
+        !words.some((w) => NOT_NAME_WORDS.includes(w)) && // "Item No", "Product Code", "Qty"...
+        words.some((w) => NAME_WORDS.includes(w))
+    );
+  }
+  // A first row made of known column labels is a header even when none of them is the name.
+  const looksLikeHeader = nameCol >= 0 || roleCols.size > 0 || header.some((h) => OTHER_HEADERS.has(h));
+
+  let body: string[][];
+  if (looksLikeHeader) {
+    body = cells.slice(1);
+    // No labelled name column: take the first column that isn't another known kind of column.
+    if (nameCol < 0) nameCol = Math.max(0, header.findIndex((h, i) => !roleCols.has(i) && !OTHER_HEADERS.has(h)));
+  } else {
+    // No header row at all: everything is data, with the name in the first column.
     nameCol = 0;
     body = cells;
   }

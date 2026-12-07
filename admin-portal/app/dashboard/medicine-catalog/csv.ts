@@ -6,8 +6,25 @@ export const CSV_TEMPLATE =
   "Paracetamol,500mg,Tablet,Over the counter,no\r\n" +
   "Amoxicillin,500mg,Capsule,Prescription,yes\r\n";
 
+// Excel in many regions saves "CSV" with semicolons (or tabs) between columns, because
+// the comma is the decimal mark there. The separator is read off the header line:
+// whichever of , ; or a tab appears most outside quotes (a comma if none do).
+function detectDelimiter(src: string): string {
+  const counts: Record<string, number> = { ",": 0, ";": 0, "\t": 0 };
+  let inQuotes = false;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '"') inQuotes = !inQuotes;
+    else if (!inQuotes && (c === "\n" || c === "\r")) { if (Object.values(counts).some((n) => n > 0)) break; }
+    else if (!inQuotes && c in counts) counts[c]++;
+  }
+  const best = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+  return best[1] > 0 ? best[0] : ",";
+}
+
 export function parseCsv(text: string): string[][] {
-  const src = text.replace(/^﻿/, "");
+  const src = text.replace(/^\uFEFF/, "");
+  const delimiter = detectDelimiter(src);
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
@@ -19,7 +36,7 @@ export function parseCsv(text: string): string[][] {
         if (src[i + 1] === '"') { field += '"'; i++; } else inQuotes = false;
       } else field += c;
     } else if (c === '"') inQuotes = true;
-    else if (c === ",") { row.push(field); field = ""; }
+    else if (c === delimiter) { row.push(field); field = ""; }
     else if (c === "\n" || c === "\r") {
       if (c === "\r" && src[i + 1] === "\n") i++;
       row.push(field); field = "";

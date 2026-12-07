@@ -564,89 +564,17 @@ router.get("/products/:productId", requireRole("pharmacy"), async (req: SessionR
 });
 
 // ─── POST /api/pharmacy/products ─────────────────────────────────────────────
-// Add a new product. If the pharmacy is approved (onboarded), product goes live
-// immediately. Otherwise it enters the pending_approval queue.
-router.post(
-  "/products",
-  requireRole("pharmacy"),
-  upload.single("image"),
-  async (req: SessionRequest, res: Response) => {
-    try {
-      const pharmacyId = req.session!.getUserId();
-      const {
-        name, description, category, price, inStock, requiresPrescription,
-        batchNumber, expiryDate, manufacturer, strength, genericName, brandNames,
-        numberOfTablets, productSummary, recommendedFor, benefits, sideEffects, howToUse,
-      } = req.body;
-
-      if (!name || !category || price === undefined || price === null || price === "") {
-        res.status(400).json({ error: "name, category and price are required." });
-        return;
-      }
-      const parsedPrice = parseFloat(price);
-      if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
-        res.status(400).json({ error: "price must be a valid non-negative number." });
-        return;
-      }
-
-      // Check pharmacy approval status
-      const { resource: pharmacyDoc } = await pharmaciesContainer.item(pharmacyId, pharmacyId).read();
-      const isOnboarded = pharmacyDoc?.status === "approved";
-
-      let imageUrl: string | null = null;
-      if (req.file) {
-        const ext = req.file.mimetype.split("/")[1] ?? "jpg";
-        const blobPath = `pharmacies/${pharmacyId}/products/${Date.now()}.${ext}`;
-        await uploadBlob(blobPath, req.file.buffer, req.file.mimetype);
-        imageUrl = generateSasUrl(blobPath, 365);
-      }
-
-      const now = new Date().toISOString();
-      const productId = `${pharmacyId}_${Date.now()}`;
-      const product = {
-        id:                   productId,
-        pharmacyId,
-        name,
-        description:          description || null,
-        category,
-        price:                parsedPrice,
-        // Pharmacies flag availability with a plain toggle rather than
-        // tracking exact counts — defaults to in-stock when not specified.
-        inStock:              inStock === "false" || inStock === false ? false : true,
-        requiresPrescription: requiresPrescription === "true" || requiresPrescription === true,
-        batchNumber:          batchNumber || null,
-        expiryDate:           expiryDate || null,
-        manufacturer:         manufacturer || null,
-        strength:             strength || null,
-        genericName:          typeof genericName === "string" && genericName.trim() ? genericName.trim() : null,
-        brandNames:           parseBrandNames(brandNames),
-        numberOfTablets:      numberOfTablets || null,
-        productSummary:       productSummary || null,
-        recommendedFor:       recommendedFor || null,
-        benefits:             benefits || null,
-        sideEffects:          sideEffects || null,
-        howToUse:             howToUse || null,
-        imageUrl,
-        status:               isOnboarded ? "approved" as const : "pending_approval" as const,
-        flagged:              false,
-        flaggedAt:            null,
-        flaggedBy:            null,
-        flagReason:           null,
-        createdAt:            now,
-        approvedAt:           isOnboarded ? now : null,
-        approvedBy:           null,
-        rejectedAt:           null,
-        rejectedReason:       null,
-      };
-
-      await pharmacyProductsContainer.items.upsert(product);
-      res.status(201).json({ status: "OK", product });
-    } catch (err) {
-      console.error("Add product error:", err);
-      res.status(500).json({ error: "Internal server error" });
-    }
-  }
-);
+// Closed. A distributor no longer creates free-form products: everything it sells is a
+// composition from the central catalogue that it ticks and lists a brand and price for
+// (PUT /api/pharmacy/inventory/selection), and a medicine the catalogue doesn't have yet
+// is requested from the admin (POST /api/pharmacy/inventory/requests). A product made
+// here would sit outside the catalogue and could never be matched to a patient's order.
+router.post("/products", requireRole("pharmacy"), (_req: SessionRequest, res: Response) => {
+  res.status(403).json({
+    error: "Products can't be added directly any more. Tick the medicine in My Stock, or request it if it isn't in the catalogue.",
+    code: "CATALOGUE_ONLY",
+  });
+});
 
 // ─── PUT /api/pharmacy/products/:productId ────────────────────────────────────
 // Edit an existing product. Approved pharmacies keep the product live; others
