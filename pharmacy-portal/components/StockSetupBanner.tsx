@@ -27,18 +27,18 @@ export default function StockSetupBanner({ hasLocation }: { hasLocation: boolean
   return (
     <div className="mb-8 rounded-xl border border-amber-100 bg-amber-50 px-6 py-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
       <div>
-        <p className="text-[14px] font-medium text-[#383F45]">Finish setting up your distributor profile</p>
-        <ul className="text-[13px] text-[#676E76] mt-1 list-disc ml-5">
+        <p className="text-sm font-medium text-[#383F45]">Finish setting up your distributor profile</p>
+        <ul className="text-[13px] text-[#676E76] mt-1 list-disc ml-5 font-outfit">
           {needsStock && <li>Upload your stock list so we can tick the medicines you carry.</li>}
           {!hasLocation && <li>Set your distributor’s location so nearby patients are matched to you.</li>}
         </ul>
       </div>
       <div className="flex gap-3 shrink-0">
         {needsStock && (
-          <Link href="/dashboard/stock" className="px-5 py-2.5 bg-gradient-to-r from-[#8AA0FF] to-[#5476FC] text-white rounded-xl font-medium text-[13px]">Set up stock</Link>
+          <Link href="/dashboard/stock" className="px-5 py-2.5 bg-gradient-to-r from-[#8AA0FF] to-[#5476FC] text-white rounded-xl font-medium text-[13px] shadow-[0_4px_10px_rgba(84,118,252,0.25)] hover:shadow-[0_6px_14px_rgba(84,118,252,0.35)] transition-all">Set up stock</Link>
         )}
         {!hasLocation && (
-          <Link href="/dashboard/settings" className="px-5 py-2.5 bg-white border border-slate-200 text-[#383F45] rounded-xl font-medium text-[13px]">Set location</Link>
+          <Link href="/dashboard/settings" className="px-5 py-2.5 bg-white border border-slate-200 text-[#24292E] rounded-xl font-medium text-[13px] hover:bg-slate-50 transition-all">Set location</Link>
         )}
       </div>
     </div>

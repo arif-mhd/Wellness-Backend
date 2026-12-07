@@ -31,9 +31,18 @@ interface Unmatched extends StockRow { priceText: string }
 type Match = "exact" | "fuzzy";
 
 const label = (r: { name: string; strength: string | null }) => `${r.name}${r.strength ? " " + r.strength : ""}`;
-const btnPrimary = "px-5 py-2.5 bg-gradient-to-r from-[#8AA0FF] to-[#5476FC] text-white rounded-xl font-medium text-[13px] shadow-[0_4px_10px_rgba(84,118,252,0.25)] disabled:opacity-60";
+// Styles below are copied from the rest of the portal (inventory, orders) so this page looks the same.
+const btnPrimary = "px-5 py-2.5 bg-gradient-to-r from-[#8AA0FF] to-[#5476FC] text-white rounded-xl font-medium text-[13px] shadow-[0_4px_10px_rgba(84,118,252,0.25)] hover:shadow-[0_6px_14px_rgba(84,118,252,0.35)] transition-all disabled:opacity-60 disabled:cursor-not-allowed disabled:hover:shadow-[0_4px_10px_rgba(84,118,252,0.25)]";
+const btnGhost = "text-[12px] font-medium text-[#5476FC] hover:text-[#3F5FD6] transition-colors";
 const card = "bg-white rounded-xl p-6 border border-[#EBEEF5] shadow-sm";
-const cellInput = "w-full px-2.5 py-1.5 rounded-md border border-[#E2E8F0] text-[12px] text-[#383F45] focus:outline-none focus:ring-2 focus:ring-blue-100";
+const tableCard = "bg-white rounded-xl border border-[#EBEEF5] shadow-sm overflow-hidden";
+const fieldInput = "w-full bg-[#F5F7FB] text-[#24292E] placeholder-[#9EA5AD] text-sm rounded-lg px-3 py-2.5 outline-none border border-transparent focus:border-[#5476FC]/50 focus:bg-white transition-all";
+const cellInput = "w-full bg-[#F5F7FB] text-[#24292E] placeholder-[#9EA5AD] text-[13px] rounded-lg px-3 py-2 outline-none border border-transparent focus:border-[#5476FC]/50 focus:bg-white transition-all";
+const invalidInput = "!border-[#FCA5A5] !bg-[#FEF2F2]";
+const selectCls = "bg-[#F5F7FB] text-[#3D4B5A] text-xs font-medium rounded-lg px-3 py-2.5 outline-none border border-transparent focus:border-[#5476FC]/50 hover:bg-[#EBEEF5] transition-colors cursor-pointer";
+const th = "px-6 py-4 text-xs font-medium text-[#676E76] uppercase tracking-wider";
+const pill = "inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium border tracking-wide";
+const checkbox = "w-4 h-4 accent-[#5476FC] cursor-pointer";
 
 const REQUEST_STYLE: Record<MedicineRequest["status"], string> = {
   pending: "bg-amber-50 text-amber-700 border-amber-100",
@@ -388,11 +397,14 @@ export default function StockPage() {
   const reviewCount = [...matchInfo.values()].filter((m) => m === "fuzzy").length;
 
   return (
-    <div className="w-full pb-24">
-      <div className="flex flex-col gap-1 mb-6 mt-2">
-        <span className="text-[#707070] text-sm">{entries.size} of {catalog.length} compositions ticked</span>
+    <div className="px-8 pb-12 font-outfit animate-fade-in">
+      {/* Header */}
+      <div className="flex flex-col gap-1 mb-8 mt-2">
+        <span className="text-[#707070] font-normal text-sm tracking-[-0.28px]">
+          {entries.size} of {catalog.length} compositions ticked
+        </span>
         <h1 className="text-[#383F45] font-normal text-[32px] leading-none tracking-[-0.64px]">My Stock</h1>
-        <p className="text-[13px] text-[#676E76] mt-2 max-w-2xl">
+        <p className="text-sm text-[#676E76] mt-3 max-w-2xl">
           The list is by composition (what is in the medicine). Tick the ones you stock, then enter the brand you
           sell it under, the units in one pack (so prescriptions are converted into the right number of packs) and
           your own price. Upload a stock list and we’ll tick the matching medicines and fill in
@@ -400,22 +412,26 @@ export default function StockPage() {
         </p>
       </div>
 
-      {loadError && <p className="text-[13px] text-red-500 mb-4">{loadError}</p>}
+      {loadError && (
+        <div className="mb-6 px-4 py-3 bg-[#FEE2E2] border border-[#FCA5A5] rounded-xl text-sm text-[#F25252]">{loadError}</div>
+      )}
 
       {hasLocation === false && (
-        <div className="mb-6 rounded-xl border border-red-100 bg-red-50 px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <p className="text-[13px] text-red-700">
+        <div className="mb-6 px-4 py-3 bg-[#FEE2E2] border border-[#FCA5A5] rounded-xl text-sm text-[#F25252] flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <p>
             <span className="font-medium">Patients can't find your distributor yet.</span> Orders go to the nearest distributor, and yours has no
             map location, so none of your medicines will be offered until you set one.
           </p>
-          <Link href="/dashboard/settings" className="shrink-0 px-4 py-2 bg-white border border-red-200 text-red-700 rounded-lg text-[13px] font-medium">Set location</Link>
+          <Link href="/dashboard/settings" className="shrink-0 px-4 py-2 bg-white border border-[#FCA5A5] text-[#F25252] rounded-lg text-[13px] font-medium hover:bg-[#FEF2F2] transition-all">
+            Set location
+          </Link>
         </div>
       )}
 
       {/* Upload */}
       <div className={`${card} mb-6`}>
-        <h2 className="text-[16px] font-medium text-[#383F45]">Upload your stock list</h2>
-        <p className="text-[12px] text-[#676E76] mt-1 mb-4">
+        <h2 className="text-base font-medium text-[#383F45]">Upload your stock list</h2>
+        <p className="text-xs text-[#676E76] mt-1 mb-4">
           Excel (.xlsx), CSV, PDF or a photo. Include the medicine name (brand is fine), strength and your price if you have them.
         </p>
         <input ref={fileRef} type="file" accept=".xlsx,.csv,.pdf,image/png,image/jpeg,image/webp" className="hidden"
@@ -424,28 +440,28 @@ export default function StockPage() {
           {uploading ? "Reading your file…" : "Choose file"}
         </button>
         {uploadMsg && (
-          <p className={`text-[13px] mt-4 ${uploadMsg.type === "ok" ? "text-[#1FAF65]" : "text-red-500"}`}>{uploadMsg.text}</p>
+          <p className={`text-[13px] mt-4 ${uploadMsg.type === "ok" ? "text-[#1FAF65]" : "text-[#F25252]"}`}>{uploadMsg.text}</p>
         )}
 
         {unmatched.length > 0 && (
           <div className="mt-6 border-t border-[#EBEEF5] pt-5">
-            <h3 className="text-[14px] font-medium text-[#383F45]">Not in our catalogue ({unmatched.length})</h3>
-            <p className="text-[12px] text-[#676E76] mt-1 mb-3">
+            <h3 className="text-sm font-medium text-[#383F45]">Not in our catalogue ({unmatched.length})</h3>
+            <p className="text-xs text-[#676E76] mt-1 mb-3">
               Request these and the admin will review and add the composition. Your brand and price carry over. Untick any that aren’t real medicines.
             </p>
-            <div className="max-h-64 overflow-y-auto border border-[#EBEEF5] rounded-lg divide-y divide-[#F2F4F8]">
+            <div className="max-h-64 overflow-y-auto border border-[#EBEEF5] rounded-xl divide-y divide-[#EBEEF5]">
               {unmatched.map((r, i) => (
-                <div key={i} className="flex items-center gap-3 px-4 py-2.5 text-[13px] text-[#383F45]">
-                  <input type="checkbox" checked={toRequest.has(i)}
+                <div key={i} className="flex items-center gap-3 px-4 py-2.5 text-[13px] text-[#383F45] hover:bg-[#F8FAFC] transition-colors">
+                  <input type="checkbox" className={checkbox} checked={toRequest.has(i)}
                     onChange={() => setToRequest((p) => { const n = new Set(p); n.has(i) ? n.delete(i) : n.add(i); return n; })} />
                   <span className="flex-1">
-                    {label({ name: r.name, strength: r.strength ?? null })}{r.form ? <span className="text-[#9AA3AE]"> · {r.form}</span> : null}
+                    {label({ name: r.name, strength: r.strength ?? null })}{r.form ? <span className="text-[#9EA5AD]"> · {r.form}</span> : null}
                   </span>
-                  <label className="flex items-center gap-1.5 text-[12px] text-[#676E76]">
+                  <label className="flex items-center gap-1.5 text-xs text-[#676E76]">
                     {currency.symbol}
                     <input type="text" inputMode="decimal" placeholder="Price" value={r.priceText}
                       onChange={(e) => setUnmatched((prev) => prev.map((x, j) => (j === i ? { ...x, priceText: e.target.value } : x)))}
-                      className={`${cellInput} w-24 ${toRequest.has(i) && !validPrice(r.priceText) ? "border-red-300" : ""}`} />
+                      className={`${cellInput} w-24 ${toRequest.has(i) && !validPrice(r.priceText) ? invalidInput : ""}`} />
                   </label>
                 </div>
               ))}
@@ -459,92 +475,105 @@ export default function StockPage() {
 
       {/* Request a medicine that isn't in the catalogue */}
       <div className={`${card} mb-6`}>
-        <h2 className="text-[16px] font-medium text-[#383F45]">Can't find a medicine? Request it</h2>
-        <p className="text-[12px] text-[#676E76] mt-1 mb-4">
+        <h2 className="text-base font-medium text-[#383F45]">Can't find a medicine? Request it</h2>
+        <p className="text-xs text-[#676E76] mt-1 mb-4">
           Enter it as you sell it (brand is fine) with your price. The admin will add the composition it contains, and it then shows up
           in your list, already ticked.
         </p>
         <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
-          <input className={`${cellInput} col-span-2`} placeholder="Medicine name *" value={reqForm.name} onChange={(e) => setReqForm({ ...reqForm, name: e.target.value })} />
-          <input className={cellInput} placeholder="Strength e.g. 500mg" value={reqForm.strength} onChange={(e) => setReqForm({ ...reqForm, strength: e.target.value })} />
-          <input className={cellInput} placeholder="Form e.g. Tablet" value={reqForm.form} onChange={(e) => setReqForm({ ...reqForm, form: e.target.value })} />
-          <input className={cellInput} placeholder="Pack size e.g. 10" value={reqForm.packSize} onChange={(e) => setReqForm({ ...reqForm, packSize: e.target.value })} />
-          <input className={`${cellInput} ${reqForm.price && !validPrice(reqForm.price) ? "border-red-300" : ""}`} inputMode="decimal" placeholder={`Your price (${currency.symbol}) *`} value={reqForm.price} onChange={(e) => setReqForm({ ...reqForm, price: e.target.value })} />
+          <input className={`${fieldInput} col-span-2`} placeholder="Medicine name *" value={reqForm.name} onChange={(e) => setReqForm({ ...reqForm, name: e.target.value })} />
+          <input className={fieldInput} placeholder="Strength e.g. 500mg" value={reqForm.strength} onChange={(e) => setReqForm({ ...reqForm, strength: e.target.value })} />
+          <input className={fieldInput} placeholder="Form e.g. Tablet" value={reqForm.form} onChange={(e) => setReqForm({ ...reqForm, form: e.target.value })} />
+          <input className={fieldInput} placeholder="Pack size e.g. 10" value={reqForm.packSize} onChange={(e) => setReqForm({ ...reqForm, packSize: e.target.value })} />
+          <input className={`${fieldInput} ${reqForm.price && !validPrice(reqForm.price) ? invalidInput : ""}`} inputMode="decimal" placeholder={`Your price (${currency.symbol}) *`} value={reqForm.price} onChange={(e) => setReqForm({ ...reqForm, price: e.target.value })} />
         </div>
         <div className="flex flex-wrap items-center gap-4 mt-3">
-          <label className="flex items-center gap-2 text-[12px] text-[#383F45]">
-            <input type="checkbox" checked={reqForm.rx} onChange={(e) => setReqForm({ ...reqForm, rx: e.target.checked })} />
+          <label className="flex items-center gap-2 text-[13px] text-[#383F45] cursor-pointer">
+            <input type="checkbox" className={checkbox} checked={reqForm.rx} onChange={(e) => setReqForm({ ...reqForm, rx: e.target.checked })} />
             Needs a prescription
           </label>
-          <input className={`${cellInput} flex-1 min-w-[200px]`} placeholder="Note for the admin (optional)" value={reqForm.note} onChange={(e) => setReqForm({ ...reqForm, note: e.target.value })} />
+          <input className={`${fieldInput} flex-1 min-w-[200px]`} placeholder="Note for the admin (optional)" value={reqForm.note} onChange={(e) => setReqForm({ ...reqForm, note: e.target.value })} />
           <button onClick={sendRequest} disabled={reqSending} className={btnPrimary}>{reqSending ? "Sending…" : "Send request"}</button>
         </div>
-        {reqMsg && <p className={`text-[13px] mt-3 ${reqMsg.type === "ok" ? "text-[#1FAF65]" : "text-red-500"}`}>{reqMsg.text}</p>}
+        {reqMsg && <p className={`text-[13px] mt-3 ${reqMsg.type === "ok" ? "text-[#1FAF65]" : "text-[#F25252]"}`}>{reqMsg.text}</p>}
       </div>
 
-      {/* Checklist */}
-      <div className={card}>
-        <div className="flex flex-wrap items-center gap-3 mb-4">
-          <input type="text" placeholder="Search compositions, brands or categories…" value={search} onChange={(e) => setSearch(e.target.value)}
-            className="flex-1 min-w-[220px] px-4 py-2.5 rounded-lg border border-[#EBEEF5] text-[13px] focus:outline-none focus:ring-2 focus:ring-blue-100" />
-          <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}
-            className="px-3 py-2.5 rounded-lg border border-[#EBEEF5] text-[13px] bg-white">
+      {/* Filter and Search Action Row (same toolbar as Inventory) */}
+      <div className="bg-white rounded-xl p-4 border border-[#EBEEF5] shadow-sm mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="relative flex-1 min-w-[280px]">
+          <span className="absolute inset-y-0 left-4 flex items-center pointer-events-none">
+            <svg width="15" height="15" viewBox="0 0 14 14" fill="none">
+              <path d="M6.41667 11.0833C8.994 11.0833 11.0833 8.994 11.0833 6.41667C11.0833 3.83934 8.994 1.75 6.41667 1.75C3.83934 1.75 1.75 3.83934 1.75 6.41667C1.75 8.994 3.83934 11.0833 6.41667 11.0833Z" stroke="#3D4B5A" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M12.2504 12.2504L9.71289 9.71289" stroke="#3D4B5A" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </span>
+          <input type="text" placeholder="Search compositions, brands or categories..." value={search} onChange={(e) => setSearch(e.target.value)}
+            className="w-full bg-[#F5F7FB] text-[#24292E] placeholder-[#9EA5AD] text-sm rounded-lg pl-11 pr-4 py-2.5 outline-none border border-transparent focus:border-[#5476FC]/50 focus:bg-white transition-all" />
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} className={selectCls}>
             <option value="all">All categories</option>
             {categories.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
-          <select value={view} onChange={(e) => setView(e.target.value as any)}
-            className="px-3 py-2.5 rounded-lg border border-[#EBEEF5] text-[13px] bg-white">
+          <select value={view} onChange={(e) => setView(e.target.value as any)} className={selectCls}>
             <option value="all">All compositions</option>
             <option value="ticked">Ticked</option>
             <option value="unticked">Not ticked</option>
             <option value="noprice">Missing a price ({missingPrice.length})</option>
             <option value="review">To double-check ({reviewCount})</option>
           </select>
-          <button onClick={() => setShown(true)} className="text-[12px] text-[#5476FC] hover:underline">Tick all shown</button>
-          <button onClick={() => setShown(false)} className="text-[12px] text-slate-500 hover:underline">Clear shown</button>
+          <button onClick={() => setShown(true)} className={btnGhost}>Tick all shown</button>
+          <button onClick={() => setShown(false)} className="text-[12px] font-medium text-[#676E76] hover:text-[#24292E] transition-colors">Clear shown</button>
         </div>
+      </div>
 
-        {loading ? (
-          <div className="flex justify-center py-16"><div className="w-8 h-8 border-2 border-[#6A8BFF] border-t-transparent rounded-full animate-spin" /></div>
-        ) : catalog.length === 0 ? (
-          <p className="text-center text-[13px] text-slate-400 py-12">The medicine catalogue is empty. The admin needs to add compositions first.</p>
-        ) : shown.length === 0 ? (
-          <p className="text-center text-[13px] text-slate-400 py-12">No medicines match.</p>
-        ) : (
+      {/* Checklist */}
+      {loading ? (
+        <div className="flex-1 flex items-center justify-center min-h-[30vh]">
+          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#5476FC]" />
+        </div>
+      ) : catalog.length === 0 ? (
+        <div className="bg-white rounded-xl border border-[#EBEEF5] py-16 text-center text-sm text-[#676E76] shadow-sm">
+          The medicine catalogue is empty. The admin needs to add compositions first.
+        </div>
+      ) : shown.length === 0 ? (
+        <div className="bg-white rounded-xl border border-[#EBEEF5] py-16 text-center text-sm text-[#676E76] shadow-sm">No medicines match.</div>
+      ) : (
+        <div className={tableCard}>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-[#EBEEF5] text-[12px] font-medium text-[#676E76]">
-                  <th className="pb-3 w-10" />
-                  <th className="pb-3">Composition</th>
-                  <th className="pb-3">Form</th>
-                  <th className="pb-3 w-48">Brand</th>
-                  <th className="pb-3 w-32">Pack size</th>
-                  <th className="pb-3 w-32 text-right">Price ({currency.symbol})</th>
-                  <th className="pb-3 w-8" />
+                <tr className="bg-[#F8FAFC] border-b border-[#EBEEF5]">
+                  <th className="pl-6 pr-2 py-4 w-12" />
+                  <th className={th}>Composition</th>
+                  <th className={th}>Form</th>
+                  <th className={`${th} w-56`}>Brand</th>
+                  <th className={`${th} w-40`}>Pack size</th>
+                  <th className={`${th} w-36 text-right`}>Price ({currency.symbol})</th>
+                  <th className="w-12" />
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-[#EBEEF5]">
                 {shown.map((m) => {
                   const rows = entries.get(m.id) ?? [];
                   const info = matchInfo.get(m.id);
-                  const rowClass = `border-b border-[#F7F8FA] ${info === "fuzzy" ? "bg-amber-50/40" : ""}`;
+                  const rowClass = `transition-colors hover:bg-[#F8FAFC] ${info === "fuzzy" ? "bg-amber-50/40" : ""}`;
                   const nameCell = (rowSpan: number) => (
-                    <td className="py-2.5 text-[13px] text-[#383F45] font-medium cursor-pointer align-top" rowSpan={rowSpan} onClick={() => toggle(m.id)}>
+                    <td className="px-6 py-3 text-sm text-[#383F45] font-medium cursor-pointer align-top" rowSpan={rowSpan} onClick={() => toggle(m.id)}>
                       {label(m)}
-                      {m.requiresPrescription && <span className="ml-2 text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-100 rounded-full px-2 py-0.5">Rx</span>}
-                      {info === "exact" && <span className="ml-2 text-[10px] font-medium text-green-700 bg-green-50 border border-green-100 rounded-full px-2 py-0.5">Matched from your file</span>}
-                      {info === "fuzzy" && <span className="ml-2 text-[10px] font-medium text-amber-700 bg-amber-50 border border-amber-100 rounded-full px-2 py-0.5">Check this</span>}
+                      {m.requiresPrescription && <span className={`${pill} ml-2 text-amber-700 bg-amber-50 border-amber-100`}>Rx</span>}
+                      {info === "exact" && <span className={`${pill} ml-2 text-green-700 bg-green-50 border-green-100`}>Matched from your file</span>}
+                      {info === "fuzzy" && <span className={`${pill} ml-2 text-amber-700 bg-amber-50 border-amber-100`}>Check this</span>}
                     </td>
                   );
-                  const formCell = (rowSpan: number) => <td className="py-2.5 text-[12px] text-[#676E76] align-top" rowSpan={rowSpan}>{m.form ?? "—"}</td>;
+                  const formCell = (rowSpan: number) => <td className="px-6 py-3 text-xs text-[#676E76] align-top" rowSpan={rowSpan}>{m.form ?? "—"}</td>;
                   if (!rows.length) {
                     return (
                       <tr key={m.id} className={rowClass}>
-                        <td className="py-2.5"><input type="checkbox" checked={false} onChange={() => toggle(m.id)} /></td>
+                        <td className="pl-6 pr-2 py-3"><input type="checkbox" className={checkbox} checked={false} onChange={() => toggle(m.id)} /></td>
                         {nameCell(1)}
                         {formCell(1)}
-                        <td className="py-2.5 pr-3" colSpan={4}><span className="text-[12px] text-[#C0C6CF]">—</span></td>
+                        <td className="px-6 py-3" colSpan={4}><span className="text-xs text-[#C0C6CF]">—</span></td>
                       </tr>
                     );
                   }
@@ -554,32 +583,32 @@ export default function StockPage() {
                         const priceBad = !validPrice(entry.price);
                         return (
                           <tr key={entry.clientKey} className={rowClass}>
-                            {i === 0 && <td className="py-2.5 align-top" rowSpan={rows.length + 1}><input type="checkbox" checked onChange={() => toggle(m.id)} /></td>}
+                            {i === 0 && <td className="pl-6 pr-2 py-3 align-top" rowSpan={rows.length + 1}><input type="checkbox" className={checkbox} checked onChange={() => toggle(m.id)} /></td>}
                             {i === 0 && nameCell(rows.length + 1)}
                             {i === 0 && formCell(rows.length + 1)}
-                            <td className="py-2.5 pr-3">
+                            <td className="px-6 py-2.5">
                               <input type="text" placeholder="e.g. Panadol (optional)" value={entry.brandName}
                                 onChange={(e) => setEntry(m.id, entry.clientKey, { brandName: e.target.value })} className={cellInput} />
                             </td>
-                            <td className="py-2.5 pr-3">
+                            <td className="px-6 py-2.5">
                               <input type="text" placeholder="e.g. 10 Tablets" value={entry.packSize}
                                 onChange={(e) => setEntry(m.id, entry.clientKey, { packSize: e.target.value })} className={cellInput} />
                             </td>
-                            <td className="py-2.5">
+                            <td className="px-6 py-2.5">
                               <input type="text" inputMode="decimal" placeholder="Price" value={entry.price}
                                 onChange={(e) => setEntry(m.id, entry.clientKey, { price: e.target.value })}
-                                className={`${cellInput} text-right ${priceBad ? "border-red-300" : ""}`} />
+                                className={`${cellInput} text-right ${priceBad ? invalidInput : ""}`} />
                             </td>
-                            <td className="py-2.5 text-center">
+                            <td className="pr-4 py-2.5 text-center">
                               <button type="button" onClick={() => removeListing(m.id, entry.clientKey)} title="Remove this brand"
-                                className="text-[#C0C6CF] hover:text-red-500 text-[16px] leading-none">×</button>
+                                className="w-7 h-7 rounded-full text-[#9EA5AD] hover:text-[#F25252] hover:bg-[#FEE2E2] text-lg leading-none transition-colors">×</button>
                             </td>
                           </tr>
                         );
                       })}
                       <tr className={rowClass}>
-                        <td colSpan={4} className="py-2 pl-9">
-                          <button type="button" onClick={() => addListing(m.id)} className="text-[12px] text-[#5476FC] hover:underline">+ Add another brand</button>
+                        <td colSpan={4} className="px-6 py-2">
+                          <button type="button" onClick={() => addListing(m.id)} className={btnGhost}>+ Add another brand</button>
                         </td>
                       </tr>
                     </Fragment>
@@ -588,38 +617,36 @@ export default function StockPage() {
               </tbody>
             </table>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Requests */}
       {requests.length > 0 && (
         <div className={`${card} mt-6`}>
-          <h2 className="text-[16px] font-medium text-[#383F45] mb-3">Your requests to the admin</h2>
-          <div className="divide-y divide-[#F2F4F8]">
+          <h2 className="text-base font-medium text-[#383F45] mb-3">Your requests to the admin</h2>
+          <div className="divide-y divide-[#EBEEF5]">
             {requests.map((r) => (
               <div key={r.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="text-[13px] text-[#383F45] font-medium">
-                    {label(r)}{typeof r.price === "number" ? <span className="text-[#9AA3AE] font-normal"> · {currency.symbol} {r.price}</span> : null}{r.numberOfTablets ? <span className="text-[#9AA3AE] font-normal"> · pack {r.numberOfTablets}</span> : null}
+                  <p className="text-sm text-[#383F45] font-medium">
+                    {label(r)}{typeof r.price === "number" ? <span className="text-[#9EA5AD] font-normal"> · {currency.symbol} {r.price}</span> : null}{r.numberOfTablets ? <span className="text-[#9EA5AD] font-normal"> · pack {r.numberOfTablets}</span> : null}
                   </p>
-                  {r.status === "rejected" && r.adminNote && <p className="text-[12px] text-red-500">{r.adminNote}</p>}
+                  {r.status === "rejected" && r.adminNote && <p className="text-xs text-[#F25252] mt-0.5">{r.adminNote}</p>}
                 </div>
-                <span className={`text-[11px] font-medium border rounded-full px-2.5 py-0.5 ${REQUEST_STYLE[r.status]}`}>{REQUEST_TEXT[r.status]}</span>
+                <span className={`${pill} ${REQUEST_STYLE[r.status]}`}>{REQUEST_TEXT[r.status]}</span>
               </div>
             ))}
           </div>
         </div>
       )}
 
-      {/* Save bar */}
-      <div className="fixed bottom-0 left-0 right-0 lg:left-[inherit] z-30 pointer-events-none">
-        <div className="max-w-[1400px] mx-auto px-6 pb-5 flex justify-end">
-          <div className="pointer-events-auto bg-white border border-[#EBEEF5] shadow-lg rounded-xl px-5 py-3 flex items-center gap-4">
-            <span className={`text-[12px] ${saveMsg?.type === "error" ? "text-red-500" : dirty ? "text-amber-600" : "text-[#676E76]"}`}>
-              {saveMsg ? saveMsg.text : dirty ? "You have unsaved changes" : "All changes saved"}
-            </span>
-            <button onClick={save} disabled={saving || !dirty} className={btnPrimary}>{saving ? "Saving…" : "Save stock"}</button>
-          </div>
+      {/* Save bar: stays at the bottom of the page area (inside the layout, never over the sidebar) */}
+      <div className="sticky bottom-4 z-30 mt-6 flex justify-end pointer-events-none">
+        <div className="pointer-events-auto bg-white border border-[#EBEEF5] shadow-[0_8px_24px_rgba(36,41,46,0.12)] rounded-xl px-5 py-3 flex items-center gap-4">
+          <span className={`text-xs ${saveMsg?.type === "error" ? "text-[#F25252]" : dirty ? "text-amber-600" : "text-[#676E76]"}`}>
+            {saveMsg ? saveMsg.text : dirty ? "You have unsaved changes" : "All changes saved"}
+          </span>
+          <button onClick={save} disabled={saving || !dirty} className={btnPrimary}>{saving ? "Saving…" : "Save stock"}</button>
         </div>
       </div>
     </div>
