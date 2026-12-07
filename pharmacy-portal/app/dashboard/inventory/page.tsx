@@ -141,7 +141,8 @@ function InventoryContent() {
     filter === "all" || (filter === "flagged" ? !!item.flagged : item.status === filter);
 
   const filteredProducts = products.filter(p => {
-    const matchSearch = !search || p.name.toLowerCase().includes(search.toLowerCase()) || p.category.toLowerCase().includes(search.toLowerCase());
+    const q = search.toLowerCase();
+    const matchSearch = !search || p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q) || (compositionLabel(p) ?? "").toLowerCase().includes(q);
     return matchesFilter(p) && matchSearch;
   });
 

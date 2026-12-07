@@ -83,8 +83,12 @@ const PRODUCT_STATUS_CONFIG = {
 const ORDER_STATUS_CONFIG: Record<string, { bg: string; text: string; dot: string }> = {
   prescription_review: { bg: "#FFF4E5", text: "#D97706", dot: "#F59E0B" },
   confirmed:  { bg: "#EEF2FF", text: "#4F46E5", dot: "#6366F1" },
+  accepted:   { bg: "#ECFEFF", text: "#0E7490", dot: "#06B6D4" },
+  packed:     { bg: "#EEF2FF", text: "#4338CA", dot: "#6366F1" },
+  out_for_delivery: { bg: "#E0F2FE", text: "#0369A1", dot: "#0EA5E9" },
   shipped:    { bg: "#E0F2FE", text: "#0369A1", dot: "#0EA5E9" },
   delivered:  { bg: "#E2F8EB", text: "#179353", dot: "#179353" },
+  failed:     { bg: "#FEE2E2", text: "#F25252", dot: "#F25252" },
   partial:    { bg: "#F3E8FF", text: "#7E22CE", dot: "#9333EA" },
   cancelled:  { bg: "#FEE2E2", text: "#F25252", dot: "#F25252" },
 };
@@ -202,8 +206,8 @@ export default function DashboardPage() {
     ? tests.filter(t => t.status === "pending_approval").length
     : products.filter(p => p.status === "pending_approval").length;
 
-  /* total order/booking value (exclude cancelled/rejected) */
-  const activeOrders = orders.filter(o => o.status !== "cancelled");
+  /* total order/booking value (exclude cancelled/rejected, and deliveries that failed) */
+  const activeOrders = orders.filter(o => o.status !== "cancelled" && o.status !== "failed");
   const activeBookings = bookings.filter(b => b.status !== "cancelled" && b.status !== "rejected");
 
   const totalRevenue = isLab
@@ -291,7 +295,7 @@ export default function DashboardPage() {
           <div className="text-[#A0A8B0] text-[11px]">
             {isLab
               ? `${bookings.filter(b => b.status === "awaiting" || b.status === "confirmed").length} awaiting`
-              : `${orders.filter(o => o.status === "confirmed" || o.status === "prescription_review").length} pending dispatch`}
+              : `${orders.filter(o => ["confirmed", "prescription_review", "accepted", "packed"].includes(o.status)).length} pending dispatch`}
           </div>
         </div>
 

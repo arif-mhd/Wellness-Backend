@@ -304,7 +304,7 @@ export default function StockPage() {
       const res = await apiFetch("/api/pharmacy/inventory/requests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items: requestable.map((r) => ({ name: r.name, strength: r.strength, form: r.form, price: Number(r.priceText) })) }),
+        body: JSON.stringify({ items: requestable.map((r) => ({ name: r.name, strength: r.strength, form: r.form, price: Number(r.priceText), numberOfTablets: r.packSize || null })) }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? "Couldn't send the requests.");

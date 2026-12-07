@@ -33,6 +33,13 @@ export default function AddProductPage() {
   const { currency } = useCountryConfig();
   const isLab = role === "lab";
 
+  // Distributors no longer add free-form products: everything they sell is a composition from
+  // the central catalogue (ticked in My Stock), or a request to the admin to add one. This page
+  // is now only for labs; send a distributor who lands here (old link, typed URL) to My Stock.
+  useEffect(() => {
+    if (role === "pharmacy") router.replace("/dashboard/stock");
+  }, [role, router]);
+
   const hasText = (v: unknown) => (typeof v === "string" ? v.trim() !== "" : Array.isArray(v) ? v.length > 0 : false);
 
   // Text fields a lab may write itself when the admin left them empty.

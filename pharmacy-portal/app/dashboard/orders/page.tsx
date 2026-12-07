@@ -186,10 +186,11 @@ export default function OrdersPage() {
         if (vRes.ok) { const d = await vRes.json(); setVaccinationBookings(d.bookings ?? []); }
       } else {
         const res = await apiFetch("/api/pharmacy/orders");
-        if (res.ok) { const d = await res.json(); setOrders(d.orders ?? []); }
+        if (res.ok) { const d = await res.json(); setOrders(d.orders ?? []); setOrderError(""); }
+        else setOrderError("Couldn't load your orders. Please refresh the page.");
       }
     } catch {
-      // silently fail
+      if (!isLab) setOrderError("Couldn't reach the server to load your orders.");
     } finally {
       setLoading(false);
     }
@@ -754,7 +755,9 @@ export default function OrdersPage() {
                             >
                               {updating === order.id ? "Updating..." : action.label}
                             </button>
-                            {action.next !== "delivered" && (
+                            {/* The backend only lets an order fail once it has been accepted and until it is
+                                delivered (accepted -> packed -> out for delivery), not on a brand-new one. */}
+                            {["accepted", "packed", "out_for_delivery"].includes(order.status) && (
                               <button
                                 onClick={() => openFail(order)}
                                 disabled={updating === order.id}

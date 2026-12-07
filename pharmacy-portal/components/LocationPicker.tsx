@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { API_URL } from "@/lib/apiFetch";
 
 export interface Coords { lat: number; lng: number }
@@ -27,8 +27,17 @@ export default function LocationPicker({ value, onChange, disabled, inputClassNa
       .catch(() => {});
   }, []);
 
-  // Keep the text boxes in step when the parent loads or resets the value.
+  // What this component last told the parent. When the parent hands the same value
+  // back we leave the text boxes alone: rewriting them from the number would turn
+  // "25." into "25" while the user is still typing a decimal.
+  const emitted = useRef<Coords | null | undefined>(undefined);
+  const same = (a: Coords | null | undefined, b: Coords | null | undefined) =>
+    (a == null && b == null) || (!!a && !!b && a.lat === b.lat && a.lng === b.lng);
+
+  // Keep the text boxes in step when the parent loads or resets the value from outside.
   useEffect(() => {
+    if (emitted.current !== undefined && same(emitted.current, value)) return;
+    emitted.current = undefined;
     setLat(value ? String(value.lat) : "");
     setLng(value ? String(value.lng) : "");
   }, [value?.lat, value?.lng]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -38,11 +47,13 @@ export default function LocationPicker({ value, onChange, disabled, inputClassNa
     setLng(lngText);
     const la = Number(latText);
     const ln = Number(lngText);
-    if (latText.trim() !== "" && lngText.trim() !== "" && Number.isFinite(la) && Number.isFinite(ln) && Math.abs(la) <= 90 && Math.abs(ln) <= 180) {
-      onChange({ lat: la, lng: ln });
-    } else if (latText.trim() === "" && lngText.trim() === "") {
-      onChange(null);
-    }
+    const valid =
+      latText.trim() !== "" && lngText.trim() !== "" && Number.isFinite(la) && Number.isFinite(ln) && Math.abs(la) <= 90 && Math.abs(ln) <= 180;
+    // Anything that isn't a complete, valid pair means "no location": the parent must not
+    // keep (and save) an earlier coordinate while the boxes show something else.
+    const next = valid ? { lat: la, lng: ln } : null;
+    emitted.current = next;
+    onChange(next);
   }
 
   const matched = presets.find((p) => value && Math.abs(p.lat - value.lat) < 1e-6 && Math.abs(p.lng - value.lng) < 1e-6);
