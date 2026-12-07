@@ -38,10 +38,9 @@ interface Product {
   rejectedAt?: string;
   rejectedReason?: string;
   requiresPrescription?: boolean;
-  batchNumber?: string;
-  expiryDate?: string;
   manufacturer?: string;
   strength?: string;
+  genericName?: string | null;
   flagged?: boolean;
   flagReason?: string | null;
   flaggedAt?: string | null;
@@ -170,7 +169,7 @@ export default function AdminProductDetailPage({
           <div>
             <h1 className="text-[26px] font-medium text-[#1e293b] tracking-tight">Product Details</h1>
             <p className="text-[12px] text-slate-400 font-semibold mt-0.5">
-              <button onClick={() => router.push("/dashboard/pharmacy")} className="hover:text-[#6A8BFF] transition">Pharmacy</button>
+              <button onClick={() => router.push("/dashboard/pharmacy")} className="hover:text-[#6A8BFF] transition">Distributors</button>
               <span className="mx-1.5 text-slate-300">/</span>
               <button onClick={() => router.back()} className="hover:text-[#6A8BFF] transition">Stock Overview</button>
               <span className="mx-1.5 text-slate-300">/</span>
@@ -262,6 +261,10 @@ export default function AdminProductDetailPage({
             {/* Product info */}
             <div className="bg-white rounded-[2rem] border border-slate-100 shadow-sm p-7">
               <h3 className="text-[16px] font-medium text-slate-800 mb-5">Product Information</h3>
+              <DetailRow
+                label="Composition"
+                value={product.genericName ? `${product.genericName}${product.strength ? " " + product.strength : ""}` : undefined}
+              />
               <DetailRow label="Category" value={product.category} />
               <DetailRow
                 label="Prescription"
@@ -277,20 +280,6 @@ export default function AdminProductDetailPage({
                   <p className="text-[13px] text-slate-700 font-medium leading-relaxed">{product.description}</p>
                 </div>
               )}
-            </div>
-
-            {/* Batch & stock */}
-            <div className="bg-white rounded-[2rem] border border-slate-100 shadow-sm p-7">
-              <h3 className="text-[16px] font-medium text-slate-800 mb-5">Stock & Batch</h3>
-              <DetailRow label="Batch Number" value={product.batchNumber} />
-              <DetailRow
-                label="Expiry Date"
-                value={
-                  product.expiryDate
-                    ? new Date(product.expiryDate).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
-                    : undefined
-                }
-              />
             </div>
 
             {/* Activity / timestamps */}

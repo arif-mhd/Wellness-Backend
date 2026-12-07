@@ -1,8 +1,11 @@
 "use client";
 
+import LocationPicker, { Coords } from "@/components/LocationPicker";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import Image from "next/image";
+import logoImg from "@/assets/images/wellness_logo.png";
 import { useBranding } from "@/components/BrandingContext";
 import { useCountryConfig } from "@/components/CountryConfigContext";
 
@@ -25,7 +28,7 @@ export default function RegisterPage() {
 
   // Account type — chosen at the top of Step 1, drives every step after it.
   const [accountType, setAccountType] = useState<AccountType>("pharmacy");
-  const STEPS = ["Account", accountType === "lab" ? "Lab" : "Pharmacy", "Review"];
+  const STEPS = ["Account", accountType === "lab" ? "Lab" : "Distributor", "Review"];
 
   // Step 1 — account credentials
   const [email, setEmail]           = useState("");
@@ -38,6 +41,7 @@ export default function RegisterPage() {
   const [licenseNumber, setLicenseNumber] = useState("");
   const [phone, setPhone]                 = useState("");
   const [location, setLocation]           = useState("");
+  const [coordinates, setCoordinates]     = useState<Coords | null>(null);
 
   // Step 2 — lab details
   const [director, setDirector]           = useState("");
@@ -59,7 +63,9 @@ export default function RegisterPage() {
       if (!director || !labName || !labLicense || !contactNumber) return "Director name, lab name, license number and phone are required.";
       return null;
     }
-    if (!ownerName || !pharmacyName || !licenseNumber || !phone) return "Owner name, pharmacy name, license number and phone are required.";
+    if (!ownerName || !pharmacyName || !licenseNumber || !phone) return "Owner name, distributor name, license number and phone are required.";
+    // Orders go to the nearest pharmacy, so without a map location nobody is ever routed here.
+    if (!coordinates) return "Choose your distributor's map location so nearby patients can find you.";
     const missingIdentityField = pharmacyIdentityFields.find((f) => f.required && !pharmacyIdentityValues[f.key]);
     if (missingIdentityField) return `${missingIdentityField.label} is required.`;
     return null;
@@ -91,7 +97,7 @@ export default function RegisterPage() {
           isLab
             ? { email, password, director, name: labName, labLicense, location: labLocation, contactNumber }
             : {
-                email, password, ownerName, pharmacyName, licenseNumber, phone, location,
+                email, password, ownerName, pharmacyName, licenseNumber, phone, location, coordinates,
                 // Legacy-storage fields (e.g. AE's emiratesId) go top-level under
                 // their own key; generic-storage fields (e.g. IN's
                 // drugLicenseNumber) go into identityDocuments. See
@@ -112,199 +118,242 @@ export default function RegisterPage() {
     finally { setLoading(false); }
   }
 
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-green-50/30 flex items-center justify-center p-4">
-      <div className="absolute top-[-120px] right-[-120px] w-[400px] h-[400px] rounded-full bg-green-200/30 blur-3xl pointer-events-none" />
-      <div className="absolute bottom-[-80px] left-[-80px] w-[300px] h-[300px] rounded-full bg-blue-200/20 blur-3xl pointer-events-none" />
+  // Laid out like the clinic registration in the doctor portal: centred logo, an underlined
+  // step bar, a narrow rounded card with a centred Marcellus title, placeholder-style fields,
+  // a full-width blue button and a centred "Go Back" link.
+  const inputCls = "w-full bg-[#f3f4fd] border-0 rounded-xl px-5 py-4 text-sm focus:outline-none focus:ring-2 focus:ring-[#5476FC] transition text-gray-800 placeholder-gray-400 font-outfit";
+  const captionCls = "text-[11px] text-gray-400 font-light mt-1 pl-1";
+  const primaryBtn = "w-full flex items-center justify-center gap-2 bg-gradient-to-r from-[#8AA0FF] to-[#5476FC] text-white py-4 rounded-[0.8rem] font-medium font-outfit text-sm shadow-lg shadow-blue-500/10 transition-all duration-150 select-none cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed";
+  const typeLabel = accountType === "lab" ? "Lab" : "Distributor";
 
-      <div className="w-full max-w-[480px] animate-slide-up">
-        {/* Logo */}
-        <div className="flex flex-col items-center mb-8">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#22c55e] to-[#16a34a] flex items-center justify-center shadow-lg mb-3">
-            <svg className="w-7 h-7 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 20.5l-6-6a4.243 4.243 0 0 1 6-6l6 6a4.243 4.243 0 0 1-6 6z" />
-              <path strokeLinecap="round" strokeLinejoin="round" d="M8.5 8.5l7 7" />
-            </svg>
-          </div>
-          <h1 className="text-2xl font-marcellus text-[#1a2332]">{branding.name}</h1>
+  const title = step === 1
+    ? "Create Your Account"
+    : step === 2
+      ? (accountType === "lab" ? "Fill in Your Lab's Details" : "Fill in Your Distributor's Details")
+      : "Review & Submit";
+  const description = step === 1
+    ? "Choose what you are registering as and set up your sign-in details."
+    : step === 2
+      ? "Tell us about your business so our team can review and approve your account."
+      : "Check everything below before you submit. Our admin team will review your registration.";
+
+  function onFormSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (step < 3) handleNext(); else handleSubmit();
+  }
+
+  return (
+    <div className="relative min-h-screen bg-gradient-to-tr from-slate-50 via-white to-indigo-50/30 flex flex-col justify-between py-12 px-4 md:px-8 overflow-hidden font-outfit">
+
+      {/* Decorative Blurs */}
+      <div className="absolute -bottom-24 -left-24 w-[400px] h-[400px] bg-purple-200/20 rounded-full blur-[120px] pointer-events-none select-none" />
+      <div className="absolute -top-24 -right-24 w-[350px] h-[350px] bg-blue-200/20 rounded-full blur-[100px] pointer-events-none select-none" />
+
+      <div className="w-full max-w-[1000px] mx-auto flex flex-col items-center flex-1 justify-start pt-8 md:pt-16 z-10">
+
+        {/* Logo at Top */}
+        <div className="mb-12 flex items-center gap-3 select-none">
+          {branding.logoUrl ? (
+            <img src={branding.logoUrl} alt={branding.name} className="h-[50px] object-contain hover:opacity-90 transition-opacity" />
+          ) : (
+            <Image src={logoImg} alt={branding.name} width={160} height={50} className="object-contain hover:opacity-90 transition-opacity" priority />
+          )}
+          <span className="text-[0.7rem] font-semibold tracking-[0.15em] text-[#5476FC] uppercase pl-3 border-l border-indigo-100">
+            {typeLabel}
+          </span>
         </div>
 
-        {/* Step tabs */}
-        <div className="flex mb-6 bg-white rounded-2xl p-1 shadow-sm border border-slate-100">
+        {/* Step Progress Indicators */}
+        <div className="w-full max-w-[900px] border-b border-indigo-100/50 relative flex justify-between items-stretch mb-16 select-none animate-fadeIn">
           {STEPS.map((label, i) => {
             const n = (i + 1) as Step;
             const active = step === n;
-            const done   = step > n;
+            // Earlier steps can be revisited; nothing can be skipped forward.
+            const clickable = n < step;
             return (
-              <div key={n} className="flex-1 text-center py-2.5 rounded-xl transition-all text-xs font-outfit font-semibold" style={{
-                background: active ? "linear-gradient(90deg,#22c55e,#16a34a)" : "transparent",
-                color: active ? "white" : done ? "#22c55e" : "#94a3b8",
-              }}>
-                {done ? "✓ " : `0${n} · `}{label}
-              </div>
+              <button
+                key={n}
+                type="button"
+                disabled={!clickable}
+                onClick={() => { if (clickable) { setError(""); setStep(n); } }}
+                className={`flex-1 pb-4 flex flex-col items-center gap-1 group relative outline-none transition ${clickable ? "" : "cursor-default"}`}
+              >
+                <div className="flex items-center gap-2">
+                  <span className={`text-base font-outfit transition-colors duration-250 ${
+                    active
+                      ? "bg-gradient-to-r from-[#8AA0FF] to-[#5476FC] bg-clip-text text-transparent font-bold"
+                      : "text-gray-400 font-normal"
+                  }`}>
+                    {String(n).padStart(2, "0")}
+                  </span>
+                  <span className={`text-[0.68rem] tracking-wide transition-colors duration-250 font-outfit ${
+                    active ? "text-gray-700 font-semibold" : "text-gray-400 font-normal"
+                  }`}>
+                    {label}
+                  </span>
+                </div>
+                {active && (
+                  <div className="absolute bottom-[-1px] left-0 right-0 h-[2px] bg-gradient-to-r from-[#8AA0FF] to-[#5476FC]" />
+                )}
+              </button>
             );
           })}
         </div>
 
-        <div className="bg-white rounded-[2rem] shadow-xl border border-slate-100/80 p-8">
+        {/* Dynamic Multi-Step Form Card */}
+        <div className="bg-white rounded-[2.5rem] shadow-[0_20px_50px_rgba(79,70,229,0.06)] border border-indigo-50/50 p-10 md:p-12 w-full max-w-[500px] backdrop-blur-sm relative overflow-hidden transition-all duration-300">
+
+          {/* Error Banner */}
           {error && (
-            <div className="mb-5 px-4 py-3 bg-red-50 border border-red-100 rounded-xl text-sm text-red-600 font-outfit">{error}</div>
-          )}
-
-          {/* Step 1 */}
-          {step === 1 && (
-            <div className="space-y-4 animate-fade-in">
-              <h2 className="text-lg font-bricolage font-bold text-[#1a2332] mb-4">Create your account</h2>
-
-              {/* Account type picker */}
-              <div>
-                <label className="block text-xs font-outfit font-semibold text-slate-500 uppercase tracking-wide mb-1.5">I am registering as a</label>
-                <div className="grid grid-cols-2 gap-3">
-                  {(["pharmacy", "lab"] as AccountType[]).map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => setAccountType(t)}
-                      className={`h-12 rounded-xl text-sm font-outfit font-semibold border transition ${
-                        accountType === t
-                          ? "bg-gradient-to-r from-[#22c55e] to-[#16a34a] text-white border-transparent shadow-lg shadow-green-200/50"
-                          : "bg-[#f3f4fd] text-slate-500 border-transparent hover:bg-slate-100"
-                      }`}
-                    >
-                      {t === "pharmacy" ? "Pharmacy" : "Lab"}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {[
-                { label: "Email address", value: email, set: setEmail, type: "email", ph: accountType === "lab" ? "lab@example.com" : "pharmacy@example.com" },
-                { label: "Password", value: password, set: setPassword, type: "password", ph: "Min. 8 characters" },
-                { label: "Confirm password", value: confirmPwd, set: setConfirmPwd, type: "password", ph: "Repeat password" },
-              ].map(({ label, value, set, type, ph }) => (
-                <div key={label}>
-                  <label className="block text-xs font-outfit font-semibold text-slate-500 uppercase tracking-wide mb-1.5">{label}</label>
-                  <input type={type} value={value} onChange={e => set(e.target.value)} placeholder={ph}
-                    className="w-full h-12 px-4 bg-[#f3f4fd] rounded-xl text-sm font-outfit text-slate-800 placeholder-slate-400 border border-transparent focus:outline-none focus:ring-2 focus:ring-[#22c55e]/40 transition" />
-                </div>
-              ))}
+            <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 mb-6 text-sm text-center font-outfit">
+              {error}
             </div>
           )}
 
-          {/* Step 2 */}
-          {step === 2 && accountType === "pharmacy" && (
-            <div className="space-y-4 animate-fade-in">
-              <h2 className="text-lg font-bricolage font-bold text-[#1a2332] mb-4">Pharmacy details</h2>
-              {[
-                { label: "Owner full name *", value: ownerName, set: setOwnerName, ph: "e.g. Ahmed Al Mansouri" },
-                { label: "Pharmacy name *", value: pharmacyName, set: setPharmacyName, ph: "e.g. Al Shifa Pharmacy" },
-                { label: "License number *", value: licenseNumber, set: setLicenseNumber, ph: "e.g. DHA-2024-XXXXX" },
-                { label: "Phone number *", value: phone, set: setPhone, ph: `${countryConfig.phone.callingCode} 50 000 0000` },
-                { label: "Location / Address", value: location, set: setLocation, ph: "e.g. Dubai" },
-              ].map(({ label, value, set, ph }) => (
-                <div key={label}>
-                  <label className="block text-xs font-outfit font-semibold text-slate-500 uppercase tracking-wide mb-1.5">{label}</label>
-                  <input type="text" value={value} onChange={e => set(e.target.value)} placeholder={ph}
-                    className="w-full h-12 px-4 bg-[#f3f4fd] rounded-xl text-sm font-outfit text-slate-800 placeholder-slate-400 border border-transparent focus:outline-none focus:ring-2 focus:ring-[#22c55e]/40 transition" />
+          <form onSubmit={onFormSubmit} className="flex flex-col">
+            <h2 className="text-2xl md:text-[1.65rem] font-normal tracking-tight text-gray-800 font-marcellus mb-2 text-center">
+              {title}
+            </h2>
+            <p className="text-gray-500 text-[0.8rem] md:text-[0.85rem] leading-relaxed mb-8 font-outfit font-light text-center">
+              {description}
+            </p>
+
+            {/* Step 1 — account */}
+            {step === 1 && (
+              <div className="w-full space-y-4 mb-6 animate-fade-in">
+                <div>
+                  <p className="text-[0.8rem] text-gray-500 font-light mb-2 pl-1">I am registering as a</p>
+                  <div className="grid grid-cols-2 gap-3">
+                    {(["pharmacy", "lab"] as AccountType[]).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setAccountType(t)}
+                        className={`py-4 rounded-xl text-sm font-outfit font-medium transition ${
+                          accountType === t
+                            ? "bg-gradient-to-r from-[#8AA0FF] to-[#5476FC] text-white shadow-lg shadow-blue-500/10"
+                            : "bg-[#f3f4fd] text-gray-500 hover:bg-indigo-50"
+                        }`}
+                      >
+                        {t === "pharmacy" ? "Distributor" : "Lab"}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              ))}
-              {pharmacyIdentityFields.map((field) => (
-                <div key={field.key}>
-                  <label className="block text-xs font-outfit font-semibold text-slate-500 uppercase tracking-wide mb-1.5">
-                    {field.label}{field.required ? " *" : ""}
-                  </label>
+
+                <input type="email" required placeholder="Email*" value={email} onChange={(e) => setEmail(e.target.value)} className={inputCls} />
+                <div>
+                  <input type="password" required placeholder="Password*" value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} />
+                  <p className={captionCls}>At least 8 characters.</p>
+                </div>
+                <input type="password" required placeholder="Confirm Password*" value={confirmPwd} onChange={(e) => setConfirmPwd(e.target.value)} className={inputCls} />
+              </div>
+            )}
+
+            {/* Step 2 — distributor */}
+            {step === 2 && accountType === "pharmacy" && (
+              <div className="w-full space-y-4 mb-6 animate-fade-in">
+                <input type="text" placeholder="Owner Full Name*" value={ownerName} onChange={(e) => setOwnerName(e.target.value)} className={inputCls} />
+                <input type="text" placeholder="Distributor Name*" value={pharmacyName} onChange={(e) => setPharmacyName(e.target.value)} className={inputCls} />
+                <input type="text" placeholder="License Number*" value={licenseNumber} onChange={(e) => setLicenseNumber(e.target.value)} className={inputCls} />
+                <input type="tel" placeholder={`Phone Number* (e.g. ${countryConfig.phone.callingCode}501234567)`} value={phone} onChange={(e) => setPhone(e.target.value)} className={inputCls} />
+                <input type="text" placeholder="Location / Address (e.g. Dubai)" value={location} onChange={(e) => setLocation(e.target.value)} className={inputCls} />
+                <div>
+                  <p className="text-[0.8rem] text-gray-500 font-light mb-2 pl-1">Map location* — so nearby patients can find you</p>
+                  <LocationPicker value={coordinates} onChange={setCoordinates} inputClassName={inputCls} />
+                </div>
+                {pharmacyIdentityFields.map((field) => (
                   <input
+                    key={field.key}
                     type="text"
+                    placeholder={`${field.label}${field.required ? "*" : ""}`}
                     value={pharmacyIdentityValues[field.key] || ""}
                     onChange={(e) => setPharmacyIdentityValues((prev) => ({ ...prev, [field.key]: e.target.value }))}
-                    className="w-full h-12 px-4 bg-[#f3f4fd] rounded-xl text-sm font-outfit text-slate-800 placeholder-slate-400 border border-transparent focus:outline-none focus:ring-2 focus:ring-[#22c55e]/40 transition"
+                    className={inputCls}
                   />
-                </div>
-              ))}
-            </div>
-          )}
-
-          {step === 2 && accountType === "lab" && (
-            <div className="space-y-4 animate-fade-in">
-              <h2 className="text-lg font-bricolage font-bold text-[#1a2332] mb-4">Lab details</h2>
-              {[
-                { label: "Director full name *", value: director, set: setDirector, ph: "e.g. Dr. Sara Al Falasi" },
-                { label: "Lab name *", value: labName, set: setLabName, ph: "e.g. Al Shifa Diagnostics" },
-                { label: "License number *", value: labLicense, set: setLabLicense, ph: "e.g. DHA-LAB-2024-XXXXX" },
-                { label: "Phone number *", value: contactNumber, set: setContactNumber, ph: "+971 50 000 0000" },
-                { label: "Location / Address", value: labLocation, set: setLabLocation, ph: "Dubai, UAE" },
-              ].map(({ label, value, set, ph }) => (
-                <div key={label}>
-                  <label className="block text-xs font-outfit font-semibold text-slate-500 uppercase tracking-wide mb-1.5">{label}</label>
-                  <input type="text" value={value} onChange={e => set(e.target.value)} placeholder={ph}
-                    className="w-full h-12 px-4 bg-[#f3f4fd] rounded-xl text-sm font-outfit text-slate-800 placeholder-slate-400 border border-transparent focus:outline-none focus:ring-2 focus:ring-[#22c55e]/40 transition" />
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Step 3 — Review */}
-          {step === 3 && (
-            <div className="animate-fade-in">
-              <h2 className="text-lg font-bricolage font-bold text-[#1a2332] mb-5">Review & submit</h2>
-              <div className="space-y-3 mb-6">
-                {(accountType === "lab"
-                  ? [
-                      ["Email",     email],
-                      ["Director",  director],
-                      ["Lab name",  labName],
-                      ["License",   labLicense],
-                      ["Phone",     contactNumber],
-                      ["Location",  labLocation || "—"],
-                    ]
-                  : [
-                      ["Email",          email],
-                      ["Owner",          ownerName],
-                      ["Pharmacy name",  pharmacyName],
-                      ["License",        licenseNumber],
-                      ["Phone",          phone],
-                      ["Location",       location || "—"],
-                      ...pharmacyIdentityFields.map((f) => [f.label, pharmacyIdentityValues[f.key] || "—"]),
-                    ]
-                ).map(([label, value]) => (
-                  <div key={label} className="flex justify-between items-center py-2 border-b border-slate-50">
-                    <span className="text-xs font-outfit text-slate-400 font-semibold uppercase tracking-wide">{label}</span>
-                    <span className="text-sm font-outfit text-[#1a2332] font-medium">{value}</span>
-                  </div>
                 ))}
               </div>
-              <div className="bg-amber-50 border border-amber-100 rounded-xl px-4 py-3 text-xs font-outfit text-amber-700">
-                Your registration will be reviewed by the admin team. You'll be notified once approved.
+            )}
+
+            {/* Step 2 — lab */}
+            {step === 2 && accountType === "lab" && (
+              <div className="w-full space-y-4 mb-6 animate-fade-in">
+                <input type="text" placeholder="Director Full Name*" value={director} onChange={(e) => setDirector(e.target.value)} className={inputCls} />
+                <input type="text" placeholder="Lab Name*" value={labName} onChange={(e) => setLabName(e.target.value)} className={inputCls} />
+                <input type="text" placeholder="License Number*" value={labLicense} onChange={(e) => setLabLicense(e.target.value)} className={inputCls} />
+                <input type="tel" placeholder="Phone Number* (e.g. +971501234567)" value={contactNumber} onChange={(e) => setContactNumber(e.target.value)} className={inputCls} />
+                <input type="text" placeholder="Location / Address (e.g. Dubai, UAE)" value={labLocation} onChange={(e) => setLabLocation(e.target.value)} className={inputCls} />
               </div>
-            </div>
-          )}
+            )}
 
-          {/* Actions */}
-          <div className={`flex gap-3 mt-7 ${step > 1 ? "flex-row" : "flex-col"}`}>
+            {/* Step 3 — Review */}
+            {step === 3 && (
+              <div className="w-full mb-6 animate-fade-in">
+                <div className="space-y-1 mb-6">
+                  {(accountType === "lab"
+                    ? [
+                        ["Email",     email],
+                        ["Director",  director],
+                        ["Lab name",  labName],
+                        ["License",   labLicense],
+                        ["Phone",     contactNumber],
+                        ["Location",  labLocation || "—"],
+                      ]
+                    : [
+                        ["Email",          email],
+                        ["Owner",          ownerName],
+                        ["Distributor name",  pharmacyName],
+                        ["License",        licenseNumber],
+                        ["Phone",          phone],
+                        ["Location",       location || "—"],
+                        ["Map location",   coordinates ? `${coordinates.lat.toFixed(4)}, ${coordinates.lng.toFixed(4)}` : "—"],
+                        ...pharmacyIdentityFields.map((f) => [f.label, pharmacyIdentityValues[f.key] || "—"]),
+                      ]
+                  ).map(([label, value]) => (
+                    <div key={label} className="flex justify-between items-center py-3 border-b border-indigo-50 gap-4">
+                      <span className="text-xs font-outfit text-gray-400 font-light">{label}</span>
+                      <span className="text-sm font-outfit text-gray-800 font-medium text-right break-all">{value}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="bg-indigo-50 border border-indigo-100 rounded-xl px-4 py-3 text-xs font-outfit text-[#182A6F] font-light">
+                  Your registration will be reviewed by the admin team. You'll be notified once approved.
+                </div>
+              </div>
+            )}
+
+            {/* Main Submit Action */}
+            <button type="submit" disabled={loading} className={primaryBtn}>
+              {step < 3 ? "Continue" : loading ? "Submitting…" : "Submit Registration"}
+            </button>
+
+            {/* Centered Go Back Button */}
             {step > 1 && (
-              <button onClick={() => { setError(""); setStep((step - 1) as Step); }}
-                className="flex-1 h-12 rounded-xl border border-slate-200 text-slate-600 font-outfit font-semibold text-sm hover:bg-slate-50 transition">
-                Back
+              <button
+                type="button"
+                onClick={() => { setError(""); setStep((step - 1) as Step); }}
+                className="mt-6 text-gray-700 font-semibold font-outfit text-sm hover:underline focus:outline-none text-center"
+              >
+                Go Back
               </button>
             )}
-            {step < 3 ? (
-              <button onClick={handleNext}
-                className="flex-1 h-12 rounded-xl bg-gradient-to-r from-[#22c55e] to-[#16a34a] text-white font-outfit font-semibold text-sm shadow-lg shadow-green-200/50 hover:shadow-green-300/60 transition-all">
-                Continue →
-              </button>
-            ) : (
-              <button onClick={handleSubmit} disabled={loading}
-                className="flex-1 h-12 rounded-xl bg-gradient-to-r from-[#22c55e] to-[#16a34a] text-white font-outfit font-semibold text-sm shadow-lg shadow-green-200/50 hover:shadow-green-300/60 transition-all disabled:opacity-60">
-                {loading ? "Submitting…" : "Submit Registration"}
-              </button>
-            )}
-          </div>
+          </form>
 
-          <p className="text-center text-sm font-outfit text-slate-500 mt-5">
-            Already registered? <Link href="/auth/login" className="text-[#16a34a] font-semibold hover:underline">Sign in</Link>
+          <p className="text-center text-sm font-outfit text-gray-400 font-light mt-8 select-none">
+            Already registered? <Link href="/auth/login" className="text-[#5476FC] font-normal hover:underline">Sign in</Link>
           </p>
+
         </div>
+
       </div>
+
+      {/* Footer links */}
+      <div className="w-full max-w-[1000px] mx-auto flex justify-center gap-3 text-[0.75rem] text-gray-400 font-light pt-8 select-none z-10">
+        <a href="#" className="hover:text-indigo-600 transition-colors">Privacy Policy</a>
+        <span>|</span>
+        <a href="#" className="hover:text-indigo-600 transition-colors">Terms of Use</a>
+      </div>
+
     </div>
   );
 }

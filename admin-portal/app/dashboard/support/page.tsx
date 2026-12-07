@@ -578,7 +578,7 @@ function SupportPageInner() {
                       {(selected.complaint.items ?? []).map((i) => (
                         <div key={i.medicineId} className="flex items-start justify-between gap-4">
                           <span className="text-[11px] text-slate-800 font-semibold">{i.name}</span>
-                          <span className="text-[11px] text-slate-500 font-medium text-right">{i.pharmacyName ?? "Unknown pharmacy"}</span>
+                          <span className="text-[11px] text-slate-500 font-medium text-right">{i.pharmacyName ?? "Unknown distributor"}</span>
                         </div>
                       ))}
                     </>

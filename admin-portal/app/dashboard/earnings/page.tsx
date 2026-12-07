@@ -27,7 +27,7 @@ interface DoctorRow {
 
 const TABS = [
   { key: "consultations", label: "Consultations" },
-  { key: "pharmacy", label: "Pharmacy" },
+  { key: "pharmacy", label: "Distributor" },
   { key: "lab", label: "Lab" },
   { key: "radiology", label: "Radiology" },
 ] as const;

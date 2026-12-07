@@ -48,7 +48,7 @@ export default function ProtectedRoute({ children }: { children: React.ReactNode
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F4F7FC]">
         <div className="flex flex-col items-center gap-3">
-          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#22c55e]" />
+          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#5476FC]" />
           <p className="text-sm text-gray-500 font-outfit">Checking session…</p>
         </div>
       </div>

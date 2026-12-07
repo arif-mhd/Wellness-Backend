@@ -93,7 +93,7 @@ const NAV_ITEMS_PHARMACY = [
   { href: "/dashboard", label: "Dashboard", Icon: HomeIcon },
   { href: "/dashboard/orders", label: "Orders", Icon: OrdersIcon },
   { href: "/dashboard/inventory", label: "Inventory", Icon: InventoryIcon },
-  { href: "/dashboard/add-product", label: "Add Product", Icon: AddProductIcon },
+  { href: "/dashboard/stock", label: "My Stock", Icon: AddProductIcon },
   { href: "/dashboard/feedback", label: "Feedback", Icon: FeedbackIcon },
   { href: "/dashboard/analytics", label: "Analytics", Icon: AnalyticsIcon },
 ];
@@ -116,7 +116,7 @@ export default function Sidebar() {
   const branding = useBranding();
   const { role } = useAccountRole();
   const isLab = role === "lab";
-  const [pharmacyName, setPharmacyName] = useState("Wellness Pharmacy");
+  const [pharmacyName, setPharmacyName] = useState("Wellness Distributor");
   const [ownerName, setOwnerName] = useState("Admin");
 
   const NAV_ITEMS = isLab ? NAV_ITEMS_LAB : NAV_ITEMS_PHARMACY;
@@ -141,7 +141,7 @@ export default function Sidebar() {
           if (res.ok) {
             const data = await res.json();
             if (data.pharmacy) {
-              setPharmacyName(data.pharmacy.pharmacyName ?? "Wellness Pharmacy");
+              setPharmacyName(data.pharmacy.pharmacyName ?? "Wellness Distributor");
               setOwnerName(data.pharmacy.ownerName ?? "Admin");
             }
           }

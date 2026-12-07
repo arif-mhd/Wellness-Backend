@@ -110,7 +110,7 @@ export default function FeedbackPage() {
 
   function getFolderLabel(folder: string) {
     if (folder === "appointment") return "Consult";
-    if (folder === "pharmacy") return "Pharmacy";
+    if (folder === "pharmacy") return "Distributor";
     if (folder === "lab") return "Lab";
     return folder;
   }

@@ -10,6 +10,7 @@ import {
 import { useAccountRole } from "@/hooks/useAccountRole";
 import { useCountryConfig } from "@/components/CountryConfigContext";
 import { formatCurrency } from "@/lib/currency";
+import StockSetupBanner from "@/components/StockSetupBanner";
 import { apiFetch } from "@/lib/apiFetch";
 
 interface Product {
@@ -82,8 +83,12 @@ const PRODUCT_STATUS_CONFIG = {
 const ORDER_STATUS_CONFIG: Record<string, { bg: string; text: string; dot: string }> = {
   prescription_review: { bg: "#FFF4E5", text: "#D97706", dot: "#F59E0B" },
   confirmed:  { bg: "#EEF2FF", text: "#4F46E5", dot: "#6366F1" },
+  accepted:   { bg: "#ECFEFF", text: "#0E7490", dot: "#06B6D4" },
+  packed:     { bg: "#EEF2FF", text: "#4338CA", dot: "#6366F1" },
+  out_for_delivery: { bg: "#E0F2FE", text: "#0369A1", dot: "#0EA5E9" },
   shipped:    { bg: "#E0F2FE", text: "#0369A1", dot: "#0EA5E9" },
   delivered:  { bg: "#E2F8EB", text: "#179353", dot: "#179353" },
+  failed:     { bg: "#FEE2E2", text: "#F25252", dot: "#F25252" },
   partial:    { bg: "#F3E8FF", text: "#7E22CE", dot: "#9333EA" },
   cancelled:  { bg: "#FEE2E2", text: "#F25252", dot: "#F25252" },
 };
@@ -201,8 +206,8 @@ export default function DashboardPage() {
     ? tests.filter(t => t.status === "pending_approval").length
     : products.filter(p => p.status === "pending_approval").length;
 
-  /* total order/booking value (exclude cancelled/rejected) */
-  const activeOrders = orders.filter(o => o.status !== "cancelled");
+  /* total order/booking value (exclude cancelled/rejected, and deliveries that failed) */
+  const activeOrders = orders.filter(o => o.status !== "cancelled" && o.status !== "failed");
   const activeBookings = bookings.filter(b => b.status !== "cancelled" && b.status !== "rejected");
 
   const totalRevenue = isLab
@@ -222,6 +227,8 @@ export default function DashboardPage() {
   return (
     <div className="px-8 pb-12 font-outfit select-none animate-fade-in">
 
+      {!isLab && dataLoaded && <StockSetupBanner hasLocation={!!(pharmacy as any)?.coordinates} />}
+
       {/* ── Greeting Row ─────────────────────────────────────────────── */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-6 mb-8 mt-2">
         <div className="flex flex-col gap-1">
@@ -231,12 +238,12 @@ export default function DashboardPage() {
           <h1 className="text-[#383F45] font-normal text-[32px] leading-none tracking-[-0.64px]">
             {isLab
               ? (lab?.director?.split(" ")[0] ?? (dataLoaded ? "Lab Admin" : "—"))
-              : (pharmacy?.ownerName?.split(" ")[0] ?? (dataLoaded ? "Pharmacy Admin" : "—"))}
+              : (pharmacy?.ownerName?.split(" ")[0] ?? (dataLoaded ? "Distributor Admin" : "—"))}
           </h1>
         </div>
         <div className="flex flex-col gap-1 text-right">
           <span className="text-[#707070] text-xs font-semibold tracking-[-0.24px] font-sans">
-            {isLab ? "Lab Status" : "Pharmacy Status"}
+            {isLab ? "Lab Status" : "Distributor Status"}
           </span>
           <span className="text-[#383F45] font-normal text-[20px] leading-none tracking-[-0.4px]">
             {isLab ? (lab?.name ?? "—") : (pharmacy?.pharmacyName ?? "—")}
@@ -288,7 +295,7 @@ export default function DashboardPage() {
           <div className="text-[#A0A8B0] text-[11px]">
             {isLab
               ? `${bookings.filter(b => b.status === "awaiting" || b.status === "confirmed").length} awaiting`
-              : `${orders.filter(o => o.status === "confirmed" || o.status === "prescription_review").length} pending dispatch`}
+              : `${orders.filter(o => ["confirmed", "prescription_review", "accepted", "packed"].includes(o.status)).length} pending dispatch`}
           </div>
         </div>
 
@@ -325,10 +332,10 @@ export default function DashboardPage() {
             Quick Actions
           </span>
           <Link
-            href="/dashboard/add-product"
+            href={isLab ? "/dashboard/add-product" : "/dashboard/stock"}
             className="w-full bg-gradient-to-b from-[#8AA0FF] to-[#5476FC] text-white py-2.5 rounded-lg text-[13px] font-medium text-center shadow-[0_4px_10px_rgba(84,118,252,0.25)] hover:shadow-[0_6px_14px_rgba(84,118,252,0.35)] transition-all"
           >
-            {isLab ? "+ Add Lab Test" : "+ Add Product"}
+            {isLab ? "+ Add Lab Test" : "Manage Stock"}
           </Link>
           <Link
             href="/dashboard/orders"
@@ -470,11 +477,11 @@ export default function DashboardPage() {
                   {isLab ? "No tests yet" : "No products yet"}
                 </p>
                 <p className="text-xs text-[#676E76] mb-5">
-                  {isLab ? "Add your first lab test to get started" : "Add your first product to get started"}
+                  {isLab ? "Add your first lab test to get started" : "Choose the medicines you stock to get started"}
                 </p>
-                <Link href="/dashboard/add-product"
+                <Link href={isLab ? "/dashboard/add-product" : "/dashboard/stock"}
                   className="px-5 py-2.5 bg-gradient-to-r from-[#8AA0FF] to-[#5476FC] text-white rounded-xl font-medium text-[13px] shadow-sm">
-                  {isLab ? "Add Lab Test" : "Add Product"}
+                  {isLab ? "Add Lab Test" : "Set up my stock"}
                 </Link>
               </div>
             ) : (

@@ -6,6 +6,7 @@ import { requireRole } from "../middleware/requireRole";
 import { SessionRequest } from "supertokens-node/framework/express";
 import { logActivity } from "../utils/activityLogger";
 import { parseBrandNames } from "../utils/medicineBrands";
+import { parseCoordinates } from "../utils/geo";
 
 const router = Router();
 router.use(requireRole("admin"));
@@ -29,6 +30,16 @@ router.post("/", async (req: SessionRequest, res: Response) => {
       return;
     }
 
+    let coordinates: { lat: number; lng: number } | null = null;
+    if (req.body.coordinates !== undefined) {
+      const parsed = parseCoordinates(req.body.coordinates);
+      if (!parsed.ok) {
+        res.status(400).json({ error: "coordinates must be { lat, lng } with valid values." });
+        return;
+      }
+      coordinates = parsed.value;
+    }
+
     const now = new Date().toISOString();
     const pharmacyId = uuidv4();
 
@@ -42,6 +53,7 @@ router.post("/", async (req: SessionRequest, res: Response) => {
       phone,
       manager:               manager || null,
       location:              location || null,
+      coordinates,
       tradeLicense:          tradeLicense || null,
       healthAuthorityLicense: healthAuthorityLicense || null,
       pharmacistLicense:     pharmacistLicense || null,

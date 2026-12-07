@@ -18,8 +18,17 @@ interface Product {
   expiryDate?: string;
   manufacturer?: string;
   strength?: string;
+  genericName?: string | null;
   flagged?: boolean;
   flagReason?: string | null;
+}
+
+/** The composition this product is — its generic name and strength, the way
+ *  the catalogue identifies it — distinct from `category`, which is just a
+ *  broad shelf bucket like "Vitamins and Minerals". */
+function compositionLabel(p: { genericName?: string | null; strength?: string }): string | null {
+  const parts = [p.genericName?.trim(), p.strength?.trim()].filter((v): v is string => !!v);
+  return parts.length ? parts.join(" ") : null;
 }
 
 interface LabTest {
@@ -132,7 +141,8 @@ function InventoryContent() {
     filter === "all" || (filter === "flagged" ? !!item.flagged : item.status === filter);
 
   const filteredProducts = products.filter(p => {
-    const matchSearch = !search || p.name.toLowerCase().includes(search.toLowerCase()) || p.category.toLowerCase().includes(search.toLowerCase());
+    const q = search.toLowerCase();
+    const matchSearch = !search || p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q) || (compositionLabel(p) ?? "").toLowerCase().includes(q);
     return matchesFilter(p) && matchSearch;
   });
 
@@ -167,9 +177,9 @@ function InventoryContent() {
             Inventory
           </h1>
         </div>
-        <Link href="/dashboard/add-product"
+        <Link href={isLab ? "/dashboard/add-product" : "/dashboard/stock"}
           className="px-5 py-2.5 bg-gradient-to-r from-[#8AA0FF] to-[#5476FC] text-white rounded-xl font-medium text-[13px] shadow-[0_4px_10px_rgba(84,118,252,0.25)] hover:shadow-[0_6px_14px_rgba(84,118,252,0.35)] transition-all flex items-center gap-2">
-          {isLab ? "Add Lab Test" : "Add Product"}
+          {isLab ? "Add Lab Test" : "Manage Stock"}
         </Link>
       </div>
 
@@ -313,7 +323,7 @@ function InventoryContent() {
 
               <div className="p-5 flex flex-col flex-1">
                 <p className="font-medium text-[#24292E] truncate text-sm" title={product.name}>{product.name}</p>
-                <p className="text-[11px] text-[#676E76] mt-0.5 uppercase tracking-wider">{product.category}</p>
+                <p className="text-[11px] text-[#676E76] mt-0.5 uppercase tracking-wider">{compositionLabel(product) ?? product.category}</p>
 
                 <div className="mt-3 mb-1">
                   <span className="text-lg font-semibold text-[#5476FC]">{formatCurrency(Number(product.price ?? 0).toFixed(2), currency)}</span>

@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { signOut } from "supertokens-web-js/recipe/session";
+import { useEffect, useState } from "react";
+import { apiFetch } from "@/lib/apiFetch";
 import { useSidebar } from "./SidebarContext";
 import { useBranding } from "./BrandingContext";
 import { useAdminProfile } from "@/context/AdminProfileContext";
@@ -79,12 +81,32 @@ const navItems = [
   },
   {
     href: "/dashboard/pharmacy",
-    label: "Pharmacy",
+    label: "Distributors",
     icon: (active: boolean) => (
       <svg className="w-[1.1rem] h-[1.1rem]" fill="none" stroke={active ? "white" : "currentColor"} viewBox="0 0 24 24" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
         <path d="M10.5 20.5l-6-6a4.243 4.243 0 0 1 6-6l6 6a4.243 4.243 0 0 1-6 6z" />
         <path d="M8.5 8.5l7 7" />
         <circle cx="18" cy="6" r="3" />
+      </svg>
+    ),
+  },
+  {
+    href: "/dashboard/medicine-catalog",
+    label: "Medicine Catalog",
+    icon: (active: boolean) => (
+      <svg className="w-[1.1rem] h-[1.1rem]" fill="none" stroke={active ? "white" : "currentColor"} viewBox="0 0 24 24" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+        <rect x="4" y="3" width="16" height="18" rx="2" />
+        <path d="M8 8h8M8 12h8M8 16h4" />
+      </svg>
+    ),
+  },
+  {
+    href: "/dashboard/medicine-requests",
+    label: "Medicine Requests",
+    icon: (active: boolean) => (
+      <svg className="w-[1.1rem] h-[1.1rem]" fill="none" stroke={active ? "white" : "currentColor"} viewBox="0 0 24 24" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M12 5v14M5 12h14" />
+        <circle cx="12" cy="12" r="9" />
       </svg>
     ),
   },
@@ -317,6 +339,17 @@ export default function Sidebar() {
 
   const toggle = () => setOpen(!open);
 
+  // Badge on "Medicine Requests": how many pharmacy requests await review.
+  const [pendingMedicineRequests, setPendingMedicineRequests] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch("/api/admin/catalogue/requests/list?status=pending")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (!cancelled && d) setPendingMedicineRequests((d.requests ?? []).length); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [pathname]);
+
   const labelCls = [
     "transition-[max-width,opacity,margin] duration-300 ease-in-out",
     open ? "lg:opacity-100 lg:max-w-[180px] lg:ml-3" : "lg:opacity-0 lg:max-w-0 lg:ml-0 lg:pointer-events-none",
@@ -422,6 +455,11 @@ export default function Sidebar() {
                 >
                   {label}
                 </span>
+                {href === "/dashboard/medicine-requests" && pendingMedicineRequests > 0 && (
+                  <span className="ml-auto shrink-0 min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-[11px] font-semibold flex items-center justify-center">
+                    {pendingMedicineRequests}
+                  </span>
+                )}
               </Link>
             );
           })}

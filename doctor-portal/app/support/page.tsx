@@ -75,11 +75,11 @@ export default async function SupportPage() {
       ),
     },
     {
-      q: "A pharmacy or lab order needs changing",
+      q: "A distributor or lab order needs changing",
       a: (
         <>
           Orders can be tracked from the Orders section of your profile. To cancel or amend one that is
-          already being prepared, email us with your order reference and we will contact the pharmacy or
+          already being prepared, email us with your order reference and we will contact the distributor or
           lab on your behalf.
         </>
       ),

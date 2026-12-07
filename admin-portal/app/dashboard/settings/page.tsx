@@ -843,7 +843,7 @@ export default function SettingsPage() {
             <div className="animate-in fade-in duration-200">
               <h2 className="text-[15px] font-medium text-[#1e293b] mb-6">Platform Fee Management</h2>
               <div className="space-y-6">
-                {["Consultation Fee Management", "Laboratory Fee", "Pharmacy Fee"].map((title) => (
+                {["Consultation Fee Management", "Laboratory Fee", "Distributor Fee"].map((title) => (
                   <div key={title} className="bg-white rounded-[2rem] shadow-[0_2px_12px_rgba(0,0,0,0.03)] border border-slate-100 p-8">
                     <p className="text-[12px] font-medium text-slate-800 mb-2">{title}</p>
                     <p className="text-[11px] text-slate-400 font-medium mb-6 leading-relaxed max-w-[90%]">Adjust the percentage fees for consultations, applicable to both insurance and cash payments. This percentage will be deducted from the consultation fee set by the doctor as the platform&apos;s fee.</p>

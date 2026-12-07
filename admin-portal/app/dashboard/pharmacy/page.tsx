@@ -214,7 +214,7 @@ function ManagePharmacyPageInner() {
 
             {/* Top Header */}
             <div className="flex items-center justify-between">
-              <h1 className="text-[28px] font-medium text-[#1e293b] tracking-tight">Manage Pharmacy</h1>
+              <h1 className="text-[28px] font-medium text-[#1e293b] tracking-tight">Manage Distributors</h1>
               <button
                 onClick={() => router.push("/dashboard/pharmacy/add")}
                 className="bg-gradient-to-b from-[#8AA0FF] to-[#5476FC] hover:from-[#7A90FF] hover:to-[#4466FC] text-white text-[13px] font-semibold px-6 py-3 rounded-xl flex items-center gap-2 whitespace-nowrap md:whitespace-normal transition duration-200 shadow-[0_4px_10px_rgba(84,118,252,0.2)] hover:-translate-y-0.5 active:translate-y-0"
@@ -222,7 +222,7 @@ function ManagePharmacyPageInner() {
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" />
                 </svg>
-                Add Pharmacy
+                Add Distributor
               </button>
             </div>
 
@@ -237,7 +237,7 @@ function ManagePharmacyPageInner() {
                       : "bg-white text-slate-500 hover:text-slate-800 border border-slate-100"
                   }`}
                 >
-                  Pharmacies Onboard
+                  Distributors Onboard
                   <span className={`ml-2 text-[10px] px-1.5 py-0.5 rounded-full ${activeTab === "onboard" ? "bg-white/20 text-white" : "bg-slate-100 text-slate-500"}`}>
                     {approvedPharmacies.length}
                   </span>
@@ -268,7 +268,7 @@ function ManagePharmacyPageInner() {
                         value={search}
                         onChange={e => { setSearch(e.target.value); setCurrentPage(1); }}
                         onKeyDown={e => { if (e.key === "Escape") { setSearch(""); setSearchOpen(false); } }}
-                        placeholder="Search pharmacies…"
+                        placeholder="Search distributors…"
                         className="ml-2 text-[12px] text-slate-700 placeholder-slate-400 outline-none bg-transparent w-40"
                       />
                       {search && (
@@ -329,7 +329,7 @@ function ManagePharmacyPageInner() {
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
                     </svg>
                     <p className="text-sm font-semibold">
-                      {search ? `No pharmacies match "${search}"` : `No ${activeTab === "onboard" ? "approved" : "pending"} pharmacies`}
+                      {search ? `No distributors match "${search}"` : `No ${activeTab === "onboard" ? "approved" : "pending"} distributors`}
                     </p>
                   </div>
                 ) : (
@@ -451,7 +451,7 @@ function ManagePharmacyPageInner() {
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
                     </svg>
                     <p className="text-sm font-semibold">
-                      {search ? `No pharmacies match "${search}"` : `No ${activeTab === "onboard" ? "approved" : "pending"} pharmacies`}
+                      {search ? `No distributors match "${search}"` : `No ${activeTab === "onboard" ? "approved" : "pending"} distributors`}
                     </p>
                   </div>
                 ) : (
@@ -543,7 +543,7 @@ function ManagePharmacyPageInner() {
 
                   {/* Header */}
                   <div className="flex items-center justify-between pb-4">
-                    <h2 className="text-[17px] font-semibold text-slate-800 tracking-tight">Pharmacy Details</h2>
+                    <h2 className="text-[17px] font-semibold text-slate-800 tracking-tight">Distributor Details</h2>
                     <button
                       onClick={() => { setSelectedPharmacyId(null); setShowRejectInput(false); setRejectReason(""); }}
                       className="w-7 h-7 rounded-full hover:bg-slate-50 flex items-center justify-center text-slate-400 hover:text-slate-600 transition shadow-sm border border-slate-100"

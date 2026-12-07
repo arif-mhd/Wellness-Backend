@@ -41,6 +41,9 @@ import pregnancyRouter from "./routes/pregnancy";
 import menstrualRouter from "./routes/menstrual";
 import pharmacyRouter from "./routes/pharmacy";
 import adminPharmacyRouter from "./routes/adminPharmacy";
+import adminCatalogueRouter from "./routes/adminCatalogue";
+import pharmacyInventoryRouter from "./routes/pharmacyInventory";
+import centralCatalogueRouter from "./routes/centralCatalogue";
 import adminRolesRouter from "./routes/adminRoles";
 import adminOrdersRouter from "./routes/adminOrders";
 import adminLabRouter from "./routes/adminLab";
@@ -207,9 +210,12 @@ app.use("/api/menstrual", menstrualRouter);
 // Pharmacy: registration, products (pharmacy role)
 app.use("/api/pharmacy", pharmacyRouter);
 app.use("/api/pharmacy", medicineOrdersRouter); // orders & prescriptions
+app.use("/api/pharmacy/inventory", pharmacyInventoryRouter); // central-catalogue ticks, uploads, requests
+app.use("/api/pharmacy", centralCatalogueRouter); // patient central catalogue + nearest-pharmacy routing
 
 // Admin pharmacy management: approve/reject pharmacies + products
 app.use("/api/admin/pharmacy", adminPharmacyRouter);
+app.use("/api/admin/catalogue", adminCatalogueRouter);
 app.use("/api/admin/roles",   adminRolesRouter);
 app.use("/api/admin/orders",  adminOrdersRouter);
 app.use("/api/admin/lab",      adminLabRouter);

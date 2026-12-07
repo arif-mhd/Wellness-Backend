@@ -15,6 +15,7 @@ import { searchExercises, getExerciseById, calcCaloriesBurned } from "../data/ex
 import { SPECIALTIES, SYMPTOM_SPECIALTY_HINTS } from "../constants/specialties";
 import { getFaqForAssistant, PublicFaqEntry, FAQ_DEEP_LINKS, isNavigationTargetAllowed, getEnabledFeatureKeys } from "../utils/faq";
 import { resolveMedicineSuggestions, MedicineSuggestionInput } from "../utils/pharmacyCatalogue";
+import { parseLocation } from "../utils/geo";
 import { resolveLabTestSuggestions, LabTestSuggestionInput } from "../utils/labCatalogue";
 import { resolveMostRecentOrderStatus, OrderStatusKind } from "../utils/recentRecordStatus";
 import Anthropic from "@anthropic-ai/sdk";
@@ -972,7 +973,7 @@ router.post("/chat", requireFeature("ai_chat"), async (req: SessionRequest, res:
       // An app question gets the FAQ answer, never product cards: "how do I
       // order medicines?" is asking how to use the app, not for a remedy.
       if (rawSuggestions.length && !appHelp) {
-        suggestedMedicines = await resolveMedicineSuggestions(orgId, rawSuggestions);
+        suggestedMedicines = await resolveMedicineSuggestions(orgId, rawSuggestions, parseLocation(req.body));
       }
     } catch (err: any) {
       console.warn("[wellness-chat] medicine suggestion resolution failed:", err?.message);

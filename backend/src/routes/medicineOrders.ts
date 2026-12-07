@@ -45,8 +45,13 @@ router.post("/orders", requireRole("patient"), requireFeature("pharmacy"), async
       }
     }
 
-    // Validate each item and calculate total
+    // Every item already names the specific distributor listing it was
+    // chosen as (the patient picked a brand/price up front, whether from the
+    // central catalogue or a legacy per-product listing) — no location or
+    // routing-by-composition needed here any more.
     const orgId = await resolveOrgId(req);
+
+    // Validate each item and calculate total
     const validation = await validateOrderItems(items, orgId);
     if (!validation.ok) {
       res.status(400).json({ error: validation.error });

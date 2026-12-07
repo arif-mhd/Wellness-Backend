@@ -425,7 +425,16 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
             )}
           </div>
 
-          {/* Action buttons */}
+          {/* Medicines from the central catalogue are managed by the admin: the
+              pharmacy only chooses whether it stocks them (My Stock) and can flip
+              the in-stock toggle above. */}
+          {!isLab && (product as any)?.catalogId ? (
+            <div className="rounded-xl border border-[#EBEEF5] bg-[#F8FAFC] px-4 py-4 text-[12px] text-[#676E76] leading-relaxed">
+              This medicine is part of the central catalogue, so its name, price and details are set by the admin.
+              To stop stocking it, untick it in{" "}
+              <Link href="/dashboard/stock" className="text-[#5476FC] font-medium hover:underline">My Stock</Link>.
+            </div>
+          ) : (
           <div className="flex flex-col gap-3">
             <button
               onClick={openEdit}
@@ -441,6 +450,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
               {deleting ? "Deleting..." : (isLab ? "Delete Test" : "Delete Product")}
             </button>
           </div>
+          )}
         </div>
 
         {/* Right — details */}
@@ -501,6 +511,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
               <div className="bg-white rounded-xl border border-[#EBEEF5] shadow-sm p-6 transition-all hover:border-gray-300">
                 <h3 className="font-semibold text-[#24292E] text-[18px] tracking-[-0.36px] mb-5 border-b border-[#EBEEF5] pb-3">Product Details</h3>
                 <div className="space-y-1">
+                  <DetailRow label="Composition" value={product?.genericName ? `${product.genericName}${product.strength ? " " + product.strength : ""}` : undefined} />
                   <DetailRow label="Category" value={product?.category} />
                   {product?.requiresPrescription != null && (
                     <DetailRow
@@ -519,22 +530,6 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                     <p className="text-[13px] text-[#383F45] leading-relaxed">{product.description}</p>
                   </div>
                 )}
-              </div>
-
-              {/* Batch & stock details */}
-              <div className="bg-white rounded-xl border border-[#EBEEF5] shadow-sm p-6 transition-all hover:border-gray-300">
-                <h3 className="font-semibold text-[#24292E] text-[18px] tracking-[-0.36px] mb-5 border-b border-[#EBEEF5] pb-3">Stock & Batch</h3>
-                <div className="space-y-1">
-                  <DetailRow label="Batch Number" value={product?.batchNumber} />
-                  <DetailRow
-                    label="Expiry Date"
-                    value={
-                      product?.expiryDate
-                        ? new Date(product.expiryDate).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
-                        : undefined
-                    }
-                  />
-                </div>
               </div>
             </>
           )}
@@ -686,22 +681,6 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                   className="w-full h-11 px-4 bg-[#F5F7FB] rounded-xl text-sm text-[#24292E] border border-transparent focus:outline-none focus:border-[#5476FC]/50 focus:bg-white transition-all" />
               </div>
 
-              {/* Batch & stock */}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-[#676E76] uppercase tracking-wider mb-1.5">Batch Number</label>
-                  <input value={editing.batchNumber ?? ""} onChange={e => setEditing(prev => prev ? { ...prev, batchNumber: e.target.value } : prev)}
-                    placeholder="BATCH-001"
-                    className="w-full h-11 px-4 bg-[#F5F7FB] rounded-xl text-sm text-[#24292E] border border-transparent focus:outline-none focus:border-[#5476FC]/50 focus:bg-white transition-all" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#676E76] uppercase tracking-wider mb-1.5">Expiry Date</label>
-                  <input type="date" max="9999-12-31" value={editing.expiryDate ?? ""}
-                    onChange={e => setEditing(prev => prev ? { ...prev, expiryDate: e.target.value } : prev)}
-                    className="w-full h-11 px-4 bg-[#F5F7FB] rounded-xl text-sm text-[#24292E] border border-transparent focus:outline-none focus:border-[#5476FC]/50 focus:bg-white transition-all" />
-                </div>
-              </div>
-
               {/* Availability toggle */}
               <div className="flex items-center justify-between bg-[#F8FAFC] rounded-xl p-4 border border-[#EBEEF5]">
                 <div>
@@ -733,7 +712,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
               </div>
 
               <div className="bg-[#EEF2FF] border border-[#C7D2FE] rounded-xl px-4 py-3 text-xs text-[#4F46E5]">
-                As an onboarded pharmacy, edits go live immediately. The admin can flag a product at any time.
+                As an onboarded distributor, edits go live immediately. The admin can flag a product at any time.
               </div>
             </div>
 

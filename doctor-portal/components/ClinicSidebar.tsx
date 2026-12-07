@@ -147,7 +147,7 @@ const BASE_NAV_ITEMS: NavItem[] = [
   // branch, affiliates its own pharmacy) — unlike Branches/User Roles below,
   // this belongs in BASE so a branch-staff account sees it too, not just the
   // org owner.
-  { href: "/clinic/pharmacy", label: "Pharmacy", Icon: PharmacyIcon, feature: "pharmacy" },
+  { href: "/clinic/pharmacy", label: "Distributor", Icon: PharmacyIcon, feature: "pharmacy" },
   // Also where vaccination sign-off is set — a lab's assigned doctors review
   // both its test and its vaccination bookings.
   { href: "/clinic/lab", label: "Lab", Icon: LabIcon, feature: "lab_booking" },

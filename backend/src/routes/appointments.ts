@@ -32,6 +32,8 @@ import { FhirError } from "../services/fhirClient";
 import { getFhirEncounters, getFhirNotes, getFhirObservations, getFhirContext } from "../services/fhirService";
 import { computeDietPlanProgress } from "../utils/dietPlanProgress";
 import { validateOrderItems, resolvePackQuantity, OrderItemInput } from "../utils/pharmacyOrders";
+import { planConsultOrder } from "../services/centralCatalogue";
+import { parseLocation } from "../utils/geo";
 import { resolveOrgId } from "../utils/orgScope";
 import PDFDocument from "pdfkit";
 import { drawPrescriptionPdf } from "../utils/prescriptionPdf";
@@ -1922,14 +1924,60 @@ router.get("/:id/emr", requireRole("doctor"), async (req: SessionRequest, res: R
   }
 });
 
+// The prescribed medicines a patient can order: those the doctor picked from the
+// catalogue by composition (`catalogId`, optionally with a specific `listingId`
+// brand/price) and older entries tied to a specific product (`productId`). A
+// freehand/custom-typed entry has no inventory to bill against and is skipped.
+const isOrderableEmrMedicine = (m: any) => !!(m?.catalogId || m?.listingId || m?.productId);
+
+// ─── POST /api/appointments/:id/order-medicines/preview ─────────────────────
+// What the patient would be charged for the prescribed medicines they have
+// selected, from their delivery location — computed by exactly the same
+// planning as the real order below (nearest pharmacy with stock, that
+// pharmacy's own brand/price, packs from its pack size), so the amount shown
+// before paying is the amount charged. Places no order.
+router.post("/:id/order-medicines/preview", requireRole("patient"), requireFeature("pharmacy"), async (req: SessionRequest, res: Response) => {
+  const patientId = req.session!.getUserId();
+  const { id } = req.params;
+  const medicineIds: string[] | undefined = Array.isArray(req.body?.medicineIds) ? req.body.medicineIds : undefined;
+  const patientLocation = parseLocation(req.body);
+  if (!patientLocation) { res.status(400).json({ error: "A delivery location is required.", code: "LOCATION_REQUIRED" }); return; }
+
+  try {
+    const { resource: apt } = await appointmentsContainer.item(id, id).read().catch(() => ({ resource: undefined as any }));
+    if (!apt) { res.status(404).json({ error: "Appointment not found." }); return; }
+    if (apt.patientId !== patientId) { res.status(403).json({ error: "Not authorized." }); return; }
+    const emrMedicines: any[] = apt.emr?.medicines ?? [];
+    const selected = emrMedicines.filter((m) => isOrderableEmrMedicine(m) && (!medicineIds || medicineIds.includes(m.id)));
+    if (!selected.length) { res.json({ lines: [], unavailable: [], subtotal: 0 }); return; }
+
+    const plan = await planConsultOrder(
+      await resolveOrgId(req),
+      selected.map((m) => ({ id: m.id, name: m.name, catalogId: m.catalogId, listingId: m.listingId, productId: m.productId, quantity: m.quantity })),
+      patientLocation
+    );
+    res.json({
+      lines: plan.details.map((d) => ({
+        medicineId: d.emrId, name: d.name, catalogId: d.catalogId, productId: d.productId, packs: d.packs, packSize: d.packSize,
+        unitPrice: d.unitPrice, lineTotal: d.lineTotal, available: d.available,
+      })),
+      unavailable: plan.outOfStock,
+      subtotal: plan.subtotal,
+    });
+  } catch (err) {
+    console.error("Preview consult order error:", err);
+    res.status(500).json({ error: "Internal server error." });
+  }
+});
+
 // ─── POST /api/appointments/:id/order-medicines ─────────────────────────────
 // Patient turns the doctor's prescribed EMR medicines into a real pharmacy
 // order — the missing link between the consult and the existing medicineOrders
 // pipeline (medicineOrders.ts's POST /orders), which until now only the
 // unrelated "buy medicines" shop cart could reach.
 //
-// Only EMR medicine entries selected by the patient AND carrying a productId
-// (i.e. actually matched to a pharmacy's stock at prescribing time) are
+// Only EMR medicine entries selected by the patient AND carrying a catalogId
+// (prescribed by composition) or a productId (older prescriptions) are
 // orderable — a doctor's freehand/custom-typed entry has no inventory to bill
 // against and is silently skipped here.
 router.post("/:id/order-medicines", requireRole("patient"), requireFeature("pharmacy"), async (req: SessionRequest, res: Response) => {
@@ -1953,7 +2001,7 @@ router.post("/:id/order-medicines", requireRole("patient"), requireFeature("phar
     if (!apt.emr) { res.status(400).json({ error: "No prescription found for this appointment." }); return; }
 
     const emrMedicines: any[] = apt.emr.medicines ?? [];
-    const selected = emrMedicines.filter((m) => medicineIds.includes(m.id) && m.productId);
+    const selected = emrMedicines.filter((m) => medicineIds.includes(m.id) && isOrderableEmrMedicine(m));
 
     if (!selected.length) {
       res.status(400).json({ error: "None of the selected medicines are available for pharmacy ordering." });
@@ -1965,13 +2013,44 @@ router.post("/:id/order-medicines", requireRole("patient"), requireFeature("phar
     // however many of the pharmacy's own pack-sized SKUs actually cover it,
     // rather than ordering 1 pack per medicine regardless of how much was
     // prescribed.
-    const items: OrderItemInput[] = await Promise.all(
-      selected.map(async (m) => ({
-        medicine_id: m.productId,
-        quantity: await resolvePackQuantity(m.productId, m.quantity),
-      }))
-    );
     const orgId = await resolveOrgId(req);
+    let items: OrderItemInput[];
+    const patientLocation = parseLocation(req.body);
+    if (patientLocation) {
+      // With a delivery location, the prescription is fulfilled like the shop:
+      // each prescribed medicine is mapped to its composition and sent to the
+      // nearest pharmacy that has it in stock (not necessarily the clinic's
+      // own pharmacy the doctor picked it from). Medicines nobody near the
+      // patient stocks are reported and nothing is ordered.
+      const plan = await planConsultOrder(
+        orgId,
+        selected.map((m) => ({ id: m.id, name: m.name, catalogId: m.catalogId, listingId: m.listingId, productId: m.productId, quantity: m.quantity })),
+        patientLocation
+      );
+      if (plan.outOfStock.length) {
+        res.status(409).json({
+          error: `Not available near you right now: ${plan.outOfStock.join(", ")}.`,
+          code: "OUT_OF_STOCK",
+          outOfStock: plan.outOfStock,
+        });
+        return;
+      }
+      items = plan.lines;
+    } else {
+      // No location sent (older app builds): keep the product the doctor picked.
+      // A medicine prescribed by composition has no single product to fall back
+      // to, so the location is required for it.
+      if (selected.some((m) => !m.productId)) {
+        res.status(400).json({ error: "A delivery location is required to find a pharmacy for these medicines.", code: "LOCATION_REQUIRED" });
+        return;
+      }
+      items = await Promise.all(
+        selected.map(async (m) => ({
+          medicine_id: m.productId,
+          quantity: await resolvePackQuantity(m.productId, m.quantity),
+        }))
+      );
+    }
     const validation = await validateOrderItems(items, orgId);
     if (!validation.ok) {
       res.status(400).json({ error: validation.error });
